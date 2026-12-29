@@ -175,9 +175,14 @@ public final class HomeStream {
                 address = new ComputerDetails.AddressTuple(ip, NvHTTP.DEFAULT_HTTP_PORT);
                 crypto = PlatformBinding.getCryptoProvider(context);
                 id = new IdentityManager(context).getUniqueId();
-                if (!testOnly) HomeRenderer.ensureReady(context);
                 check();
                 Intent intent = prepare();
+                if (intent == null) {
+                    post(true, () -> listener.onChecked("配对成功。准备好后，点「开始游戏」。"));
+                    return;
+                }
+                if (!testOnly) HomeRenderer.ensureReady(context);
+                check();
                 if (testOnly) {
                     String result = "检测通过 · " + http.homeProgress.route() +
                             "。电脑证书、配对和 GTA6 入口均已确认。未启动游戏。";
@@ -290,7 +295,7 @@ public final class HomeStream {
                 trust.edit().putString("uuid", host.uuid)
                         .putString("cert", Base64.encodeToString(cert.getEncoded(), Base64.NO_WRAP)).apply();
             }
-            status("已配对，正在打开 GTA6…");
+            status("正在确认配对结果…");
             return authenticatedGame(cert, host.uuid, true);
         }
 
@@ -346,6 +351,8 @@ public final class HomeStream {
                 throw new HostHttpResponseException(401, "Pairing required");
             }
             check();
+            // A fresh PIN authorizes this computer only. A later Play tap fetches the app list.
+            if (justPaired) return null;
             // Always use the authenticated HTTPS app list. Do not trust IDs from the UI or cache.
             NvApp game = null;
             for (NvApp app : readApps()) {

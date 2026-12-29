@@ -1,0 +1,223 @@
+"""Offline launcher regression checks. No SDK, paired device or host required."""
+
+from pathlib import Path
+import shutil
+import subprocess
+from tempfile import TemporaryDirectory
+import unittest
+
+
+ROOT = Path(__file__).resolve().parents[1]
+SRC = ROOT / "android/src"
+MAIN = (SRC / "cn/home/streamgateway/MainActivity.java").read_text(encoding="utf-8")
+HOME = (SRC / "com/limelight/HomeStream.java").read_text(encoding="utf-8")
+
+
+def section(start, end, text=MAIN):
+    first = text.index(start)
+    return text[first:text.index(end, first)]
+
+
+class ManualStartTests(unittest.TestCase):
+    def test_only_button_can_request_a_game(self):
+        for stale in ('"auto"', "autoPending", "automatic()", "打开时自动连接"):
+            self.assertNotIn(stale, MAIN)
+        self.assertIn('paired ? "开始游戏" : "配对电脑"', MAIN)
+        self.assertEqual(MAIN.count("startActivityForResult(stream, PLAY)"), 1)
+        self.assertEqual(MAIN.count("begin();"), 1)
+        self.assertEqual(MAIN.count("home.connect(address());"), 1)
+        self.assertIn("connect.setOnClickListener(v -> pressConnect())", MAIN)
+        self.assertIn("begin();", section("private void pressConnect()", "@Override protected void onPause()"))
+        create = section("protected void onCreate(", "private boolean controllerPresent()")
+        self.assertIn("checkPending = state == null", create)
+        self.assertNotIn("connect(", create)
+
+    def test_address_and_mode_only_save_preferences(self):
+        edit = section("private void selectMode(", "private void showAbout()")
+        self.assertIn('setPositiveButton("保存", null)', edit)
+        self.assertIn('putBoolean("useRemote", away)', edit)
+        self.assertIn('putString(away ? "remoteAddress" : "address", ip)', edit)
+        for trigger in ("begin(", "home.connect(", "pressConnect(", "postDelayed(", "startActivity"):
+            self.assertNotIn(trigger, edit)
+        probe = section("remoteTest.setOnClickListener(", "add(top, remoteTest")
+        self.assertIn("action = Action.CHECK", probe)
+        self.assertIn("home.connect(address(), true)", probe)
+
+    def test_confirmed_pin_stops_before_app_lookup(self):
+        auth = section("private Intent authenticatedGame(", "return new Intent(context, Game.class)", HOME)
+        stop = auth.index("if (justPaired) return null;")
+        self.assertLess(auth.index("!uuid.equals(host.uuid)"), stop)
+        self.assertLess(stop, auth.index("readApps()"))
+        paired = section("if (intent == null)", "if (!testOnly) HomeRenderer.ensureReady", HOME)
+        self.assertIn("listener.onChecked(", paired)
+        self.assertIn("return;", paired)
+        self.assertNotIn("listener.onReady(", paired)
+
+    def test_lifecycle_and_retry_behavior(self):
+        # Execute the actual launcher methods with a fake activity, clock and handoff.
+        java = shutil.which("java") or ROOT.parent / "串流项目/build/android-tools/jdk-17.0.21.1+2/bin/java.exe"
+        if not Path(java).is_file():
+            self.skipTest("JDK 17 is needed for the isolated Java lifecycle checks")
+        state = section("private enum Action", "private AlertDialog cancelPrompt")
+        actions = section("@Override protected void onNewIntent", "@Override protected void onPause")
+        results = section("@Override public void onStatus", "private void refresh()")
+        code = HARNESS.replace("/*STATE*/", state).replace("/*METHODS*/", actions + results)
+        with TemporaryDirectory() as tmp:
+            source = Path(tmp) / "Check.java"
+            source.write_text(code, encoding="utf-8")
+            subprocess.run([str(java), "-Dfile.encoding=UTF-8", "--source", "17", str(source)],
+                           check=True, timeout=25)
+
+
+HARNESS = """
+class Check extends Activity {
+    /*STATE*/
+    /*METHODS*/
+    final int PLAY = 901, RESULT_FIRST_USER = 1;
+    final Runnable start = this::begin;
+    final FakeHandler handler = new FakeHandler();
+    final FakeHome home = new FakeHome();
+    final FakeUpdates updates = new FakeUpdates();
+    final FakeOptions options = new FakeOptions();
+    boolean away, checkPending = true, retryAllowed;
+    int starts;
+    AlertDialog cancelPrompt;
+    String address() { return "dummy"; }
+    boolean remote() { return away; }
+    void selectMode(boolean value) { away = value; }
+    void startActivityForResult(Intent game, int request) {
+        if (request != PLAY || !foreground) throw new AssertionError();
+        starts++;
+        retryAllowed = game.retry;
+    }
+    void refresh() {}
+    void updateControls() {}
+    void setIntent(Intent i) {}
+    boolean isFinishing() { return false; }
+    static class SystemClock { static long elapsedRealtime() { return 100000; } }
+    static class FakeOptions { boolean getBoolean(String key, boolean fallback) { return fallback; } }
+    static class FakeHandler {
+        Runnable queued;
+        void removeCallbacks(Runnable r) { queued = null; }
+        void postDelayed(Runnable r, long delay) {
+            if (queued != null || delay != 12000) throw new AssertionError("Unexpected timer");
+            queued = r;
+        }
+        void fire() { Runnable r = queued; queued = null; if (r != null) r.run(); }
+    }
+    static class FakeHome {
+        boolean paired;
+        int calls;
+        boolean hasPairing() { return paired; }
+        void connect(String ip) { calls++; }
+        void cancel() {}
+    }
+    static class FakeUpdates {
+        int checks;
+        void resume() {}
+        boolean active() { return false; }
+        void interruptCheck() {}
+        void check(String ip, boolean automatic) {
+            if (!automatic) throw new AssertionError();
+            checks++;
+        }
+        boolean result(int request, int result) { return false; }
+    }
+    static class AlertDialog {
+        void dismiss() {}
+        static class Builder {
+            Builder(Check ctx) {}
+            Builder setTitle(String s) { return this; }
+            Builder setMessage(String s) { return this; }
+            Builder setNegativeButton(String s, Object o) { return this; }
+            Builder setPositiveButton(String s, java.util.function.BiConsumer<Object,Integer> o) { return this; }
+            Builder setOnDismissListener(java.util.function.Consumer<Object> o) { return this; }
+            AlertDialog show() { return new AlertDialog(); }
+        }
+    }
+    static void expect(boolean ok) { if (!ok) throw new AssertionError(); }
+    void exercise(boolean remote) {
+        away = remote;
+        home.paired = true;
+        onResume();
+        onNewIntent(new Intent());
+        updateFinished(true);
+        updateFinished(false);
+        onResume();
+        handler.fire();
+        expect(updates.checks == (remote ? 0 : 2) && starts == 0 && home.calls == 0);
+        // Receiving a stale activity result after recreation must never restart a stream.
+        onActivityResult(PLAY, RESULT_FIRST_USER, null);
+        handler.fire();
+        expect(home.calls == 0);
+        if (!remote) {
+            home.paired = false;
+            pressConnect();
+            expect(action == Action.PAIR && busy);
+            onPin("1234");
+            home.paired = true;
+            onChecked("paired");
+            onResume();
+            expect(starts == 0 && !busy);
+            // Re-pairing after a previously authorized computer changed must stop too.
+            pressConnect();
+            onPin("4321");
+            onChecked("paired");
+            expect(starts == 0 && action == Action.IDLE);
+        }
+        pressConnect();
+        onReady(new Intent());
+        expect(starts == 1 && retryAllowed);
+        onActivityResult(PLAY, -1, null);
+        onResume();
+        handler.fire();
+        expect(starts == 1 && !busy && action == Action.IDLE);
+        pressConnect();
+        onReady(new Intent());
+        onActivityResult(PLAY, RESULT_FIRST_USER, null);
+        onResume();
+        expect(busy && handler.queued != null);
+        handler.fire();
+        onReady(new Intent());
+        expect(starts == 3 && !retryAllowed);
+        onActivityResult(PLAY, RESULT_FIRST_USER, null);
+        expect(!busy && handler.queued == null);
+        pressConnect();
+        onReady(new Intent());
+        onActivityResult(PLAY, RESULT_FIRST_USER, null);
+        onNewIntent(new Intent());
+        handler.fire();
+        expect(!busy && action == Action.IDLE && starts == 4);
+        pressConnect();
+        foreground = false;
+        onReady(new Intent());
+        onResume();
+        handler.fire();
+        expect(!busy && starts == 4);
+    }
+    public static void main(String[] args) {
+        new Check().exercise(false);
+        new Check().exercise(true);
+    }
+}
+class Intent {
+    static final String ACTION_MAIN = "main";
+    String getAction() { return ACTION_MAIN; }
+    boolean retry;
+    void putExtra(String name, boolean value) { if (name.equals("homeRetry")) retry = value; }
+}
+abstract class Activity {
+    protected void onResume() {}
+    protected void onNewIntent(Intent i) {}
+    protected void onActivityResult(int request, int result, Intent data) {}
+    public abstract void onPin(String pin);
+    public abstract void onStatus(String status);
+    public abstract void onReady(Intent i);
+    public abstract void onChecked(String detail);
+    public abstract void onError(String detail);
+}
+"""
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -128,6 +128,11 @@ try {
         Publish-ReleaseFile "$stage/update.json" 'update.json'
         $destination = 'mobile/GTA6-Home.apk'
         $metadata = 'mobile/update.json'
+        # Only this PC opts in. The hook rechecks the published bytes against the signed build.
+        if (Test-Path -LiteralPath 'runtime/apk-transfer.json') {
+            $expectedHash = (Get-FileHash -LiteralPath "$stage/signed.apk" -Algorithm SHA256).Hash
+            Invoke-BuildTool 'python.exe' @('-B','-X','utf8','android/transfer.py',$expectedHash)
+        }
     }
     Write-Output "Update metadata: $metadata"
     Get-FileHash -LiteralPath $destination -Algorithm SHA256 | Format-List Path,Hash

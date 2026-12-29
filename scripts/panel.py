@@ -75,8 +75,8 @@ class Panel:
                             font=(FONT, size, "bold" if bold else "normal"))
 
         label(body, "1   安卓手机只需安装 GTA6-Home.apk", size=12, bold=True).pack(anchor="w")
-        label(body, "连上家中 Wi-Fi，打开「GTA6 家庭串流」，首次连接会自动显示四位码。", GREY).pack(anchor="w", pady=(3, 0))
-        label(body, "如果电脑地址变了，点手机上的地址，改成下方地址后点「连接」。", GREY).pack(anchor="w", pady=(3, 6))
+        label(body, "连上家中 Wi-Fi，首次点「配对电脑」获取四位码。配对后点「开始游戏」。", GREY).pack(anchor="w", pady=(3, 0))
+        label(body, "如果电脑地址变了，点手机上的地址，改成下方地址后点「保存」。", GREY).pack(anchor="w", pady=(3, 6))
         row = tk.Frame(body, bg=PAPER)
         row.pack(fill="x")
         self.ip = label(row, "正在查找家庭网卡…", BLUE, 19, True)
@@ -223,7 +223,7 @@ class Panel:
         if old_requests and old_requests != self.requests:
             self.pin.delete(0, "end")
             if self.online and not self.pairing and not self.requests and self.submitted is None:
-                self.note.config(text="上一次请求已结束。请在手机点「连接电脑」，输入新显示的四位码。", fg=GREY)
+                self.note.config(text="上一次请求已结束。请在手机点「配对电脑」，输入新显示的四位码。", fg=GREY)
         if self.requests and self.requests != old_requests and not self.pairing:
             self.note.config(text=DEFAULT_NOTE, fg=GREY)
         if len(self.requests) == 1:

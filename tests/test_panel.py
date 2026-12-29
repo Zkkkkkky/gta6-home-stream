@@ -60,7 +60,7 @@ class PanelTests(unittest.TestCase):
         self.ui.queue.put((PC, list(requests), []))
         self.ui.process()
 
-    def fail(self, error):
+    def receive_error(self, error):
         self.root.after.reset_mock()
         self.ui.queue.put(error)
         self.ui.process()
@@ -70,7 +70,7 @@ class PanelTests(unittest.TestCase):
     def test_disconnect_clears_code_and_retry_recovers(self):
         self.receive(FIRST)
         self.ui.pin.get.return_value = "0075"
-        self.assertEqual(self.fail(ConnectionResetError("lost")), [2000])
+        self.assertEqual(self.receive_error(ConnectionResetError("lost")), [2000])
         self.assertFalse(self.ui.online)
         self.assertEqual(self.ui.pin.get(), "")
         self.assertEqual(self.ui.accept.options["state"], "disabled")
@@ -88,7 +88,7 @@ class PanelTests(unittest.TestCase):
 
     def test_retry_limit_manual_restart_and_permanent_errors(self):
         for delays in ([2000], [4000], [6000], []):
-            self.assertEqual(self.fail(TimeoutError("offline")), delays)
+            self.assertEqual(self.receive_error(TimeoutError("offline")), delays)
         self.assertIn("重新连接", self.ui.note.options["text"])
         self.ui.restart()
         self.ui.retry_start()  # No concurrent starts while processing.
@@ -96,7 +96,7 @@ class PanelTests(unittest.TestCase):
         self.ui.process()
         self.assertTrue(self.ui.online)
         self.assertEqual(self.ui.retries, 0)
-        self.assertEqual(self.fail(RuntimeError("invalid configuration")), [])
+        self.assertEqual(self.receive_error(RuntimeError("invalid configuration")), [])
         self.assertIn("重新连接", self.ui.note.options["text"])
 
     def test_request_changes_clear_pin_unchanged_poll_preserves_typing(self):
@@ -110,7 +110,7 @@ class PanelTests(unittest.TestCase):
         self.receive()
         self.assertEqual(self.ui.pin.get(), "")
         self.assertEqual(self.ui.accept.options["state"], "disabled")
-        self.assertIn("连接电脑", self.ui.note.options["text"])
+        self.assertIn("配对电脑", self.ui.note.options["text"])
 
     def test_multiple_requests_disable_button_and_enter(self):
         self.receive(FIRST, SECOND)

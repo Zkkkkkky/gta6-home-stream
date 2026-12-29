@@ -52,7 +52,10 @@ public final class MainActivity extends Activity implements HomeStream.Listener 
     private AppUpdater updates;
     private boolean checkPending;
     private SharedPreferences options;
-    private boolean foreground, busy, autoPending, retrying;
+    // A play request belongs to a button press. Never restore it with the activity.
+    private enum Action { IDLE, PAIR, CHECK, PLAY, RETRY }
+    private Action action = Action.IDLE;
+    private boolean foreground, busy;
     private String status, pin;
     private long reconnectAfter;
     private AlertDialog cancelPrompt;
@@ -77,7 +80,6 @@ public final class MainActivity extends Activity implements HomeStream.Listener 
                     .putInt("seekbar_bitrate_kbps", 15000).apply();
         }
         updateControls();
-        autoPending = state == null && automatic();
         layout();
     }
 
@@ -120,7 +122,6 @@ public final class MainActivity extends Activity implements HomeStream.Listener 
     private String address() {
         return remote() ? remoteAddress() : options.getString("address", DEFAULT_ADDRESS);
     }
-    private boolean automatic() { return options.getBoolean("auto", true); }
 
     @Override public void onConfigurationChanged(Configuration config) {
         super.onConfigurationChanged(config);
@@ -130,11 +131,11 @@ public final class MainActivity extends Activity implements HomeStream.Listener 
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
-        if (Intent.ACTION_MAIN.equals(intent.getAction()) && !busy && !updates.active()) {
+        if (!Intent.ACTION_MAIN.equals(intent.getAction())) return;
+        if (action == Action.PLAY || action == Action.RETRY) cancel();
+        if (!busy && !updates.active()) {
             checkPending = true;
-            autoPending = automatic();
-            retrying = false;
-            if (foreground) schedule();
+            checkForUpdates();
         }
     }
 
@@ -144,49 +145,36 @@ public final class MainActivity extends Activity implements HomeStream.Listener 
         updates.resume();
         updateControls();
         refresh();
-        schedule();
+        checkForUpdates();
     }
 
-    private void schedule() {
-        if (!foreground || updates.active()) return;
-        if (checkPending && !busy) {
-            checkPending = false;
-            if (!remote()) {
-                updates.check(address(), true);
-                return;
-            }
-        }
-        if (!autoPending || busy) return;
-        autoPending = false;
-        busy = true;
-        status = retrying ? "连接暂时中断，即将重试…" :
-                remote() ? "正在通过 Tailscale 连接…" : "正在连接家中电脑…";
-        refresh();
-        handler.postDelayed(start, retrying ? 12000 : 400);
+    private void checkForUpdates() {
+        if (!foreground || busy || !checkPending || updates.active()) return;
+        checkPending = false;
+        if (!remote()) updates.check(address(), true);
     }
 
-    void updateFinished(boolean continueLaunch) {
-        if (!continueLaunch) autoPending = false;
-        if (foreground && !isFinishing()) schedule();
+    void updateFinished(boolean ignored) {
+        if (foreground && !isFinishing()) refresh();
     }
 
     private void begin() {
-        if (!foreground) {
-            busy = false;
-            autoPending = true;
+        if (action != Action.PAIR && action != Action.PLAY && action != Action.RETRY) return;
+        if (!foreground || isFinishing()) {
+            cancel();
             return;
         }
         busy = true;
         pin = null;
         long remaining = reconnectAfter - SystemClock.elapsedRealtime();
         if (remaining > 0) {
-            status = "正在等电脑释放旧请求，几秒后自动连接…";
+            status = "正在等电脑释放上次的配对请求…";
             refresh();
             handler.removeCallbacks(start);
             handler.postDelayed(start, remaining);
             return;
         }
-        status = "正在连接家中电脑…";
+        status = remote() ? "正在通过 Tailscale 连接…" : "正在连接家中电脑…";
         refresh();
         home.connect(address());
     }
@@ -196,15 +184,23 @@ public final class MainActivity extends Activity implements HomeStream.Listener 
         if (pin != null) reconnectAfter = SystemClock.elapsedRealtime() + 7000;
         handler.removeCallbacks(start);
         home.cancel();
-        autoPending = busy = retrying = false;
+        action = Action.IDLE;
+        busy = false;
         pin = status = null;
         refresh();
     }
 
     private void pressConnect() {
         if (!busy) {
+            if (!foreground || isFinishing()) return;
             updates.interruptCheck();
-            autoPending = false;
+            if (updates.active()) return;
+            if (!home.hasPairing() && remote()) {
+                selectMode(false);
+                onStatus("请连接家中 Wi-Fi，再点「配对电脑」。");
+                return;
+            }
+            action = home.hasPairing() ? Action.PLAY : Action.PAIR;
             begin();
         } else if (pin == null) {
             cancel();
@@ -247,6 +243,8 @@ public final class MainActivity extends Activity implements HomeStream.Listener 
     }
 
     @Override public void onPin(String value) {
+        // A stale authorization may require a fresh LAN PIN even after a Play tap.
+        action = Action.PAIR;
         pin = value;
         status = "请在 4 分钟内打开电脑上的「GTA6 家庭串流」，输入上方四位码并点「确认配对」。";
         refresh();
@@ -254,25 +252,26 @@ public final class MainActivity extends Activity implements HomeStream.Listener 
 
     @Override public void onError(String text) {
         if (pin != null) reconnectAfter = SystemClock.elapsedRealtime() + 7000;
-        busy = retrying = false;
+        busy = false;
+        action = Action.IDLE;
         onStatus(text);
     }
 
     @Override public void onChecked(String text) {
-        busy = retrying = autoPending = false;
+        busy = false;
+        action = Action.IDLE;
         onStatus(text);
     }
 
     @Override public void onReady(Intent stream) {
+        if (!busy || (action != Action.PLAY && action != Action.RETRY) || !foreground || isFinishing()) {
+            cancel();
+            return;
+        }
         busy = false;
         updateControls();
         onStatus("正在打开 GTA6…");
-        if (isFinishing()) return;
-        if (!foreground) {
-            autoPending = true;
-            return;
-        }
-        stream.putExtra("homeRetry", !retrying);
+        stream.putExtra("homeRetry", action == Action.PLAY);
         stream.putExtra("remoteDataSaver", remote() && options.getBoolean("remoteSaver", true));
         startActivityForResult(stream, PLAY);
     }
@@ -281,9 +280,17 @@ public final class MainActivity extends Activity implements HomeStream.Listener 
         super.onActivityResult(request, result, data);
         if (updates.result(request, result)) return;
         if (request == PLAY) {
-            retrying = result == RESULT_FIRST_USER && !retrying;
-            autoPending = retrying || (result == RESULT_OK && automatic());
-            status = null;
+            // Only the initial, manually launched game can request one RTSP retry.
+            if (action == Action.PLAY && result == RESULT_FIRST_USER && !isFinishing()) {
+                action = Action.RETRY;
+                busy = true;
+                status = "连接暂时中断，12 秒后重试一次…";
+                handler.postDelayed(start, 12000);
+            } else {
+                action = Action.IDLE;
+                busy = false;
+                status = null;
+            }
         }
     }
 
@@ -304,8 +311,8 @@ public final class MainActivity extends Activity implements HomeStream.Listener 
         String text = status != null ? status : away
                 ? "打开两端的 Tailscale，确认电脑已允许这台手机。使用移动网络会消耗流量。"
                 : paired
-                ? "点下方按钮，启动游戏或继续上次的进度。"
-                : "手机连接家中 Wi-Fi 后，点下方按钮获取配对码。";
+                ? "点「开始游戏」启动游戏或继续上次的进度。"
+                : "手机连接家中 Wi-Fi 后，点「配对电脑」获取配对码。";
         message.setText(text);
         caption.setText(pin != null ? "电脑配对码" : busy ? "正在连接" : away ? "异地电脑" : paired ? "已配对" : "首次连接");
         code.setVisibility(pin == null ? View.GONE : View.VISIBLE);
@@ -315,7 +322,7 @@ public final class MainActivity extends Activity implements HomeStream.Listener 
         edit.setText((address().isEmpty() ? "设置地址" : address()) + "    ›");
         updateButton.setEnabled(!busy);
         updateButton.setAlpha(busy ? 0.55f : 1f);
-        connect.setText(pin != null ? "取消配对" : busy ? "取消连接" : paired ? "开始或继续游戏" : "连接电脑");
+        connect.setText(pin != null ? "取消配对" : busy ? "取消连接" : paired ? "开始游戏" : "配对电脑");
         SharedPreferences p = PreferenceManager.getDefaultSharedPreferences(this);
         String res = p.getString("list_resolution", "1280x720");
         String quality = away && saver.isChecked() ? "最高 720p / 60 帧" :
@@ -402,7 +409,7 @@ public final class MainActivity extends Activity implements HomeStream.Listener 
         remoteTest.setOnClickListener(v -> {
             if (busy || !remote()) return;
             updates.interruptCheck();
-            autoPending = retrying = false;
+            action = Action.CHECK;
             busy = true;
             onStatus("正在检测异地连接，不会启动游戏…");
             home.connect(address(), true);
@@ -432,17 +439,6 @@ public final class MainActivity extends Activity implements HomeStream.Listener 
             refresh();
         });
         add(controls, saver, 0);
-        Switch auto = new Switch(this);
-        auto.setText("打开时自动连接");
-        auto.setTextColor(WHITE);
-        auto.setTextSize(15);
-        auto.setMinHeight(dp(48));
-        auto.setChecked(automatic());
-        auto.setOnCheckedChangeListener((v, checked) -> {
-            options.edit().putBoolean("auto", checked).apply();
-            if (!checked && (busy || autoPending)) cancel();
-        });
-        add(controls, auto, 0);
         settings = button("画质与手柄设置", false);
         settings.setOnClickListener(v -> {
             cancel();
@@ -460,7 +456,6 @@ public final class MainActivity extends Activity implements HomeStream.Listener 
         updateButton.setPadding(0, 0, 0, 0);
         updateButton.setOnClickListener(v -> {
             if (busy) return;
-            autoPending = false;
             if (remote()) {
                 new AlertDialog.Builder(this).setTitle("更新服务仅在家中可用")
                         .setMessage("回家连上 Wi-Fi 后，切换到「家中 Wi-Fi」再检查更新。")
@@ -515,7 +510,7 @@ public final class MainActivity extends Activity implements HomeStream.Listener 
                 .setTitle(away ? "异地电脑地址" : "家中电脑地址")
                 .setMessage(away ? "请打开 Tailscale，核对电脑面板「异地串流」里的电脑地址。使用移动网络会消耗流量。"
                         : "请填写电脑端「GTA6 家庭串流」显示的局域网地址。")
-                .setView(field).setPositiveButton("连接", null).setNegativeButton("取消", null);
+                .setView(field).setPositiveButton("保存", null).setNegativeButton("取消", null);
         if (!away && home.hasPairing()) builder.setNeutralButton("删除配对", (dialog, which) ->
             new AlertDialog.Builder(this).setTitle("删除本机配对？")
                 .setMessage("下次连接需要重新输入配对码。请同时在电脑端移除这部手机的授权。")
@@ -533,7 +528,7 @@ public final class MainActivity extends Activity implements HomeStream.Listener 
             options.edit().putString(away ? "remoteAddress" : "address", ip)
                     .putBoolean("useRemote", away).apply();
             dialog.dismiss();
-            begin();
+            refresh();
         });
     }
 

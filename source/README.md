@@ -44,6 +44,10 @@ pwsh -NoProfile -File .\android\build.ps1 -Tools "C:\AndroidTools" -StageOnly
 2. 在项目根目录运行 `pwsh -NoProfile -File .\android\build.ps1`。有自定义工具路径时加上 `-Tools`。构建脚本校验 APK，调用 `android/SignRelease.java` 用同一私钥签署更新信息，再将 `mobile/GTA6-Home.apk` 和 `mobile/update.json` 发布到本机。仅测试时使用 `-StageOnly`。额外的 `-TestBaseline` 用于在模拟器暂存版本号 4 的升级起点。
 3. 在已配置的家庭电脑上打开串流面板，保持串流服务在线。更新服务在家庭网地址的 TCP 48152 端口读取这两个文件，发布新包后无须重启串流。首次安装只需把 APK 交给手机。手机端校验版本信息签名、APK 大小、SHA-256、应用 ID、版本和签名证书，用户确认后由 Android 安装。
 
+### 家庭管家中转
+
+2.3.2 的正式构建可通过本机的 `runtime/apk-transfer.json` 启用中转，需要 Python 3.11 或更新版本。不配置时跳过，`-StageOnly` 也跳过。个人模式只准备本地副本，发布方通过已登录的家庭管家看板上传。经明确授权的公共模式把已核验的正式 APK 放入看板公共文件夹，所有能使用中转站的账号都可下载。详见项目的 `mobile/README.md`。
+
 ### 2.3 异地连接
 
 构建时可选传入 `-RemoteHost` 和主机的 Tailscale IPv4 地址，供首次选择异地串流时预填。省略时由用户在手机输入。预填值会进入该次构建的 APK，请仅分发给自己的设备。2.3 的版本号为 6。

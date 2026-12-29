@@ -11,6 +11,7 @@ import threading
 import tkinter as tk
 from tkinter import messagebox, ttk
 
+import remote_policy
 import tailnet
 
 
@@ -152,7 +153,88 @@ def _phone_label(phone):
     return f"{phone.address}    {name}    {'在线' if phone.online else '离线'}"
 
 
+class _PolicyView:
+    """Keep the optional netmap query independent of the Windows controls."""
+    def __init__(self, body, label, width):
+        self.body = body
+        self.timer = None
+        self.selection = None
+        row = tk.Frame(body, bg=PAPER)
+        row.pack(fill="x")
+        self.title = tk.Label(row, text="Tailscale 专网策略", bg=PAPER, fg=INK, font=(FONT, 10, "bold"))
+        self.title.pack(side="left")
+        self.copy = ttk.Button(row, text="复制授权规则", state="disabled", command=self.copy_grant)
+        self.copy.pack(side="right", ipady=2)
+        self.help = label("", GREY, 9, height=3, wraplength=width)
+        self.help.pack(fill="x", pady=(3, 10))
+
+    def clear(self):
+        if self.timer is not None:
+            self.body.after_cancel(self.timer)
+            self.timer = None
+        self.selection = None
+        self.copy.config(state="disabled", text="复制授权规则")
+        self.title.config(text="Tailscale 专网策略", fg=INK)
+        self.help.config(text="")
+
+    def check(self, network, phone, *, copying=False):
+        self.clear()
+        if not phone or not network:
+            self.help.config(text="选择手机后，检查此手机到电脑的专网访问权限。")
+            return
+        self.help.config(text="正在重新核对设备和缺失端口…" if copying else "正在检查所选手机的串流端口…")
+        results = queue.SimpleQueue()
+
+        def read():
+            results.put(remote_policy.check(network, phone))
+
+        def poll():
+            try:
+                missing = results.get_nowait()
+            except queue.Empty:
+                self.timer = self.body.after(100, poll)
+                return
+            self.timer = None
+            if missing is None:
+                self.title.config(text="Tailscale 专网策略无法确认", fg=RED)
+                self.help.config(text="无法核实当前电脑、手机或专网规则。请点「刷新」后重新选择手机。")
+            elif not missing:
+                self.title.config(text="Tailscale 已放行所选手机的串流端口", fg=BLUE)
+                self.help.config(text="已核对电脑端收到的专网策略。实际连接请在手机上检测。")
+            else:
+                self.title.config(text="Tailscale 尚未放行所选手机的全部端口", fg=RED)
+                self.selection = network, phone
+                self.copy.config(state="normal")
+                self.help.config(text="缺少  " + "  ".join(missing) +
+                                 "\n在 Tailscale 管理台的 Access controls 中，将规则追加到 grants 数组，"
+                                 "保留原有规则。保存后点「刷新」。")
+                if copying:
+                    self._copy_verified(remote_policy.grant(network, phone, missing))
+
+        def start():
+            threading.Thread(target=read, daemon=True).start()
+            self.timer = self.body.after(100, poll)
+
+        # A rapid change of selection cancels the old timer and drops the old result.
+        self.timer = self.body.after(200, start)
+
+    def copy_grant(self):
+        # Never copy a stored rule. A new selection or refresh cancels this callback.
+        if self.selection:
+            self.check(*self.selection, copying=True)
+
+    def _copy_verified(self, rule):
+        try:
+            self.body.clipboard_clear()
+            self.body.clipboard_append(rule)
+            self.copy.config(text="已复制规则")
+        except tk.TclError:
+            messagebox.showerror("复制失败", "无法访问剪贴板，请重试。", parent=self.body)
+
+
 class _Dialog:
+    policy = None
+
     def __init__(self, parent):
         self.status = self.network = None
         self.timer = None
@@ -185,8 +267,11 @@ class _Dialog:
         self.choice = ttk.Combobox(body, state="disabled", width=48, font=(FONT, 10))
         self.choice.pack(fill="x", ipady=3)
         self.choice.bind("<<ComboboxSelected>>", lambda _: self._buttons())
-        self.note = label("", GREY, 9, height=2, wraplength=max(370, self.choice.winfo_reqwidth()))
-        self.note.pack(fill="x", pady=(7, 12))
+        width = max(400, self.choice.winfo_reqwidth())
+        self.note = label("", GREY, 9, height=2, wraplength=width)
+        self.note.pack(fill="x", pady=(4, 8))
+        ttk.Separator(body).pack(fill="x", pady=(0, 8))
+        self.policy = _PolicyView(body, label, width)
         row = tk.Frame(body, bg=PAPER)
         row.pack(fill="x")
         self.refresh = ttk.Button(row, text="刷新", command=self.load)
@@ -210,12 +295,16 @@ class _Dialog:
             return
         if self.timer is not None:
             self.window.after_cancel(self.timer)
+        if self.policy:
+            self.policy.clear()
         self.window.destroy()
 
     def _start(self, work, saving=False):
         if self.timer is not None:
             return
         self.saving = saving
+        if self.policy:
+            self.policy.clear()
         for widget in (self.refresh, self.enable, self.disable, self.choice):
             widget.config(state="disabled")
         self.done.config(state="disabled" if saving else "normal")
@@ -249,15 +338,15 @@ class _Dialog:
         self.status, self.network = status, network
         phones = network.phones if network else ()
         if status is None:
-            self.summary.config(text="状态未知", fg=RED)
+            self.summary.config(text="Windows 防火墙状态未知", fg=RED)
         elif status.enabled:
-            self.summary.config(text=f"已启用    仅允许手机  {status.phone}", fg=INK)
+            self.summary.config(text=f"Windows 防火墙已放行    仅手机  {status.phone}", fg=INK)
             if network and status.computer != network.address and not error:
                 error = "电脑专网地址已变更，请核对手机后点「更新授权」。"
             if network and not any(p.address == status.phone for p in phones) and not error:
                 error = "已授权的手机不在设备列表中。请关闭异地串流或更换授权手机。"
         else:
-            self.summary.config(text="已关闭    仅限家庭网", fg=INK)
+            self.summary.config(text="Windows 已关闭异地访问    仅限家庭网", fg=INK)
         computer = network.address if network else "暂不可用"
         self.address.config(text=f"电脑专网地址   {computer}")
         self.choice.config(values=[_phone_label(p) for p in phones],
@@ -288,6 +377,8 @@ class _Dialog:
         self.disable.config(state="normal" if active or self.status is None else "disabled")
         self.enable.config(text="更新授权" if active else "启用异地串流",
                            state="normal" if self.status and phone else "disabled")
+        if self.policy:
+            self.policy.check(self.network, phone)
 
     def confirm(self, enable):
         if self.timer is not None:
@@ -299,11 +390,14 @@ class _Dialog:
                 return
             question = (f"只允许这部手机异地连接电脑 {network.address}？\n\n"
                         f"{_phone_label(phone)}\n\n配对后手机可操作整个桌面。")
-            if self.status.enabled and phone.address != self.status.phone:
-                question += f"\n将撤销手机 {self.status.phone} 的异地访问权限。"
+            if self.status.enabled and (phone.address != self.status.phone
+                                        or network.address != self.status.computer):
+                question += (f"\n本次只更新本机防火墙，原授权 {self.status.phone} → {self.status.computer} 将移除。"
+                             "\n若曾手动添加 Tailscale 授权，请在管理台单独删除旧规则。")
         else:
             phone = None
-            question = "关闭异地串流？家庭网串流和已有配对将保留。"
+            question = ("关闭异地串流？本次只更新本机防火墙，家庭网串流和已有配对将保留。"
+                        "\n\n若曾手动添加 Tailscale 授权，请在管理台单独删除旧规则。")
         if not messagebox.askyesno("确认异地串流设置", question, parent=self.window, default="no"):
             return
 
