@@ -1,4 +1,4 @@
-"""Prepare a single, unaligned APK from Java sources and official Moonlight JNI libs."""
+"""Prepare one APK from the staged Java and instrumented Moonlight native sources."""
 
 import hashlib
 import ipaddress
@@ -54,14 +54,11 @@ def inputs():
         'a26ee56252adcff6752c379ae255a0ad538ebec60189e078ec6855487107637d',
         'build-tools_r37_windows.zip',
         '68075aa319ed8a01cf1a565ed1e61a3c1a801dd49191c35851248dc293c33b1a', 'lib/d8.jar')
-    native = pinned('Moonlight-12.2.apk',
-        'a871f6190365386ef3ac5722a016d4da015ee1555631ec257f6e5dc3f4a45fe0',
-        'https://github.com/moonlight-stream/moonlight-android/releases/download/v12.2/app-nonRoot-release.apk')
     src = pinned('moonlight-android-12.2.zip',
         'deecec113ec149f13c823022f89807b18495f30b141851d66fe8d3dc9a348d4f',
         'https://codeload.github.com/moonlight-stream/moonlight-android/zip/refs/tags/v12.2')
     run(sys.executable, 'android/fetch-deps.py')
-    return platform, d8, native, src
+    return platform, d8, src
 
 
 def prepare_sources(stage, source_zip, remote_host=''):
@@ -106,7 +103,7 @@ def prepare_sources(stage, source_zip, remote_host=''):
 def compile_apk(stage, jdk, sdk, remote_host=''):
     if remote_host and ipaddress.IPv4Address(remote_host) not in ipaddress.ip_network('100.64.0.0/10'):
         raise ValueError('Expected a Tailscale IPv4 address')
-    platform, d8, native, source_zip = inputs()
+    platform, d8, source_zip = inputs()
     prepare_sources(stage, source_zip, remote_host)
     aapt = sdk / 'aapt2.exe'
     run(aapt, 'compile', '--dir', stage / 'res', '-o', stage / 'resources.zip')
@@ -125,13 +122,13 @@ def compile_apk(stage, jdk, sdk, remote_host=''):
     run(jdk / 'jar.exe', 'cf', stage / 'app.jar', '-C', stage / 'classes', '.')
     run(jdk / 'java.exe', '-Xmx2g', '-cp', d8, 'com.android.tools.r8.D8', '--release',
         '--min-api', '30', '--lib', platform, '--output', stage / 'dex', stage / 'app.jar', *jars)
+    from native_stats import build
+    native = build(stage, sdk.parent)
     with ZipFile(stage / 'base.apk', 'a') as apk:
         for dex in (stage / 'dex').glob('classes*.dex'):
             apk.write(dex, dex.name)
-        with ZipFile(native) as original:
-            for abi in ABI:
-                name = f'lib/{abi}/libmoonlight-core.so'
-                apk.writestr(name, original.read(name), compress_type=ZIP_DEFLATED)
+        for abi in ABI:
+            apk.write(native[abi], f'lib/{abi}/libmoonlight-core.so', compress_type=ZIP_DEFLATED)
         for lib in jars:
             with ZipFile(lib) as dependency:
                 for item in dependency.infolist():

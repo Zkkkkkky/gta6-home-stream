@@ -152,6 +152,35 @@ class PanelTests(unittest.TestCase):
         self.ui.watch.stale.assert_called_once_with([])
         self.assertEqual(self.ui.accept.options["state"], "disabled")
 
+    def test_path_uses_background_queue_and_refreshes_windows_authorization_sparingly(self):
+        self.ui.path_monitor = Mock()
+        self.ui.path_monitor.sample.return_value = panel.PathSample("peer-relay", 3.0)
+        state = SimpleNamespace(enabled=True, phone="100.88.33.2", computer="100.88.33.1")
+        with patch.object(panel, "_read_status", return_value=state) as read:
+            self.ui.poll_path()
+            self.assertNotIn("Peer Relay", self.ui.path_label.options["text"])
+            self.ui.process()
+            self.assertIn("Peer Relay", self.ui.path_label.options["text"])
+            self.assertIn("3.00 Mbps", self.ui.path_label.options["text"])
+            self.ui.poll_path()
+            self.ui.process()
+            read.assert_called_once()
+        self.ui.path_monitor.sample.assert_called_with(state, None, None)
+        self.assertIn(call(2000, self.ui.poll_path), self.root.after.call_args_list)
+
+    def test_old_path_result_cannot_survive_auth_change(self):
+        self.ui.path_monitor = Mock()
+        self.ui.path_monitor.sample.return_value = panel.PathSample("direct", 3.0)
+        with patch.object(panel, "_read_status", return_value=SimpleNamespace(enabled=False)), \
+                patch.object(panel, "edit_remote", return_value=(None, None)):
+            self.ui.poll_path()
+            self.ui.remote_settings()
+            self.ui.process()
+            self.assertNotIn("直连", self.ui.path_label.options["text"])
+            self.ui.process()
+            self.assertIn("未启用", self.ui.path_label.options["text"])
+            self.assertIn(call(90000, self.ui.poll_path), self.root.after.call_args_list)
+
 
 class ReleaseDisconnectedTests(unittest.TestCase):
     def setUp(self):

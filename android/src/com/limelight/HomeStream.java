@@ -49,6 +49,7 @@ public final class HomeStream {
         void onReady(Intent game);
         void onChecked(String message);
         void onError(String message);
+        void onTransient(String message);
     }
 
     public HomeStream(Activity parent, Listener listener) {
@@ -91,10 +92,19 @@ public final class HomeStream {
     }
 
     public synchronized void connect(String ipv4, boolean testOnly) {
+        startAttempt(ipv4, testOnly, false);
+    }
+
+    public synchronized void recover(String ipv4) {
+        startAttempt(ipv4, false, true);
+    }
+
+    private void startAttempt(String ipv4, boolean testOnly, boolean resumeOnly) {
         String target = ipv4 == null ? "" : ipv4.trim();
-        if (current != null && current.ip.equals(target) && current.testOnly == testOnly) return;
+        if (current != null && current.ip.equals(target) && current.testOnly == testOnly
+                && current.resumeOnly == resumeOnly) return;
         cancel();
-        current = new Attempt(target, testOnly);
+        current = new Attempt(target, testOnly, resumeOnly);
         current.start();
     }
 
@@ -133,16 +143,18 @@ public final class HomeStream {
         private final String ip;
         private final boolean remote;
         private final boolean testOnly;
+        private final boolean resumeOnly;
         private volatile NvHTTP http;
         private LimelightCryptoProvider crypto;
         private ComputerDetails.AddressTuple address;
         private String id;
 
-        Attempt(String ip, boolean testOnly) {
+        Attempt(String ip, boolean testOnly, boolean resumeOnly) {
             super("HomeStream");
             this.ip = ip;
             this.remote = isRemoteAddress(ip);
             this.testOnly = testOnly;
+            this.resumeOnly = resumeOnly;
         }
 
         private void check() throws InterruptedException {
@@ -160,11 +172,16 @@ public final class HomeStream {
 
         private void status(String text) { post(false, () -> listener.onStatus(text)); }
         private void error(String text) { post(true, () -> listener.onError(text)); }
+        private void networkFailure(String text) {
+            if (resumeOnly) post(true, () -> listener.onTransient(text));
+            else error(text);
+        }
 
         @Override public void run() {
             try {
                 if (!remote && !isHomeAddress(ip)) throw new Problem("请输入家中电脑的局域网或 Tailscale IPv4 地址。");
                 if (testOnly && !remote) throw new Problem("请先选择异地电脑。");
+                if (resumeOnly && !remote) throw new Problem("异地恢复已取消。");
                 if (remote) {
                     if (savedCertificate(trust) == null || trust.getString("uuid", "").isEmpty())
                         throw new Problem(REMOTE_PAIR);
@@ -193,7 +210,7 @@ public final class HomeStream {
             } catch (Problem problem) {
                 error(problem.getMessage());
             } catch (RemoteNetwork.Unavailable e) {
-                error(e.getMessage());
+                networkFailure(e.getMessage());
             } catch (HostHttpResponseException e) {
                 int code = e.getErrorCode();
                 error(remote && (code == 401 || code == 403) ? REMOTE_MISMATCH
@@ -201,10 +218,10 @@ public final class HomeStream {
             } catch (SSLException e) {
                 error(remote ? REMOTE_MISMATCH : "无法验证主机身份。请核对电脑地址，再重新配对。");
             } catch (SocketTimeoutException e) {
-                error(remote && http != null ? http.homeProgress.timeout()
+                networkFailure(remote && http != null ? http.homeProgress.timeout()
                         : "主机响应超时，请检查电脑端服务后重试。");
             } catch (IOException e) {
-                error(remote ? "异地连接未完成。请检查两端的 Tailscale、电脑地址和异地串流授权。"
+                networkFailure(remote ? "异地连接未完成。请检查两端的 Tailscale、电脑地址和异地串流授权。"
                         : "连接未完成，请检查家庭 Wi-Fi、电脑地址和串流服务后重试。");
             } catch (Exception e) {
                 error("无法读取主机信息，请确认电脑端家庭串流服务已开启。");
@@ -362,6 +379,8 @@ public final class HomeStream {
             }
             if (game == null) throw new Problem("电脑端未发布 GTA6 入口，请重启家庭串流服务。");
             if (remote) http.homeProgress.verified(ip);
+            if (resumeOnly && host.runningGameId == 0)
+                throw new Problem("原游戏会话已结束。要重新启动，请点「开始游戏」。");
             if (!testOnly && host.runningGameId != 0 && host.runningGameId != game.getAppId()) {
                 throw new Problem("电脑正在串流其他应用，请先在原设备上结束该会话。");
             }

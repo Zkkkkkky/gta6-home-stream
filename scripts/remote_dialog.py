@@ -237,6 +237,7 @@ class _Dialog:
 
     def __init__(self, parent):
         self.status = self.network = None
+        self.authorized = None
         self.timer = None
         self.saving = False
         self.window = win = tk.Toplevel(parent)
@@ -325,6 +326,12 @@ class _Dialog:
                 self.timer = self.window.after(100, poll)
                 return
             self.timer = None
+            if saving and result[0] is not None and not result[2]:
+                # Retain only the pair explicitly confirmed by this dialog.
+                selected = self._selected() if result[0].enabled else None
+                self.authorized = ((tailnet.Snapshot(self.network.address, self.network.node_id,
+                                                     (selected,)), selected)
+                                   if selected else (None, None))
             self.saving = False
             self._show(*result)
 
@@ -411,3 +418,4 @@ class _Dialog:
 def edit_remote(parent):
     dialog = _Dialog(parent)
     parent.wait_window(dialog.window)
+    return dialog.authorized

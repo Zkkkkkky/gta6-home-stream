@@ -29,7 +29,7 @@ modify("nvstream/http/NvHTTP.java", [
     ("public class NvHTTP {", """public class NvHTTP {
     public static final int HOME_PIN_WAIT_MS = 240_000;
     private volatile boolean homeCanceled;
-    private volatile okhttp3.Call pairingCall;
+    private volatile okhttp3.Call homeCall;
     private android.content.Context homeContext;
     public final com.limelight.RemoteProgress homeProgress = new com.limelight.RemoteProgress();
 
@@ -44,7 +44,7 @@ modify("nvstream/http/NvHTTP.java", [
 
     public void cancelHomeCalls() {
         homeCanceled = true;
-        okhttp3.Call call = pairingCall;
+        okhttp3.Call call = homeCall;
         if (call != null) call.cancel();
         httpClientLongConnectTimeout.dispatcher().cancelAll();
     }
@@ -95,11 +95,9 @@ modify("nvstream/http/NvHTTP.java", [
                     }).build();
         }
         okhttp3.Call call = performAndroidTlsHack(client).newCall(request);
-        if (pairing) {
-            // Cancellation can race the gap between two calls on the dispatcher.
-            pairingCall = call;
-            if (homeCanceled || Thread.currentThread().isInterrupted()) call.cancel();
-        }
+        // Close the gap between preparing and dispatching /launch or /resume too.
+        homeCall = call;
+        if (homeCanceled || Thread.currentThread().isInterrupted()) call.cancel();
         Response response = call.execute();"""),
 ])
 # Preserve every handshake check and failure return. A failed or competing attempt
@@ -125,7 +123,6 @@ modify("nvstream/NvConnection.java", [
                                 throw new IOException("电脑未提供预期的加密串流地址。");
                             com.limelight.RemoteNetwork.requireRoute(appContext, context.serverAddress.address);
                         } catch (IOException e) {
-                            connectionAllowed.release();
                             context.connListener.displayMessage(e.getMessage());
                             context.connListener.stageFailed(appName, 0, 0);
                             return;
@@ -184,6 +181,10 @@ for space in ("", " "):
     changes.append(("MoonBridge.testClientConnectivity(ServerHelper.CONNECTION_TEST_SERVER,"
                     + space + "443, portFlags)", "MoonBridge.ML_TEST_RESULT_INCONCLUSIVE"))
 modify("Game.java", changes)
+import patch_stats
+import patch_recovery
+patch_stats.apply(java, modify)
+patch_recovery.apply(java, modify)
 modify("utils/Dialog.java", [
     ("HelpLauncher.launchTroubleshooting(activity);",
      """boolean remote = activity instanceof com.limelight.Game && com.limelight.HomeStream.isRemoteAddress(

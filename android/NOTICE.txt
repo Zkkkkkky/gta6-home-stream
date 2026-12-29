@@ -3,7 +3,7 @@ GTA6 家庭串流 · Android 版
 2026-12-29
 
 这是基于 Moonlight for Android v12.2 的独立修改版。Moonlight 上游团队未发布此版本。
-修改内容包括家庭与异地入口、配对与连接界面、应用内更新、启动流程、资源及打包方式。
+修改内容包括家庭与异地入口、配对与连接界面、应用内更新、启动流程、网络统计、弱网恢复、资源及打包方式。
 改动保存在 android/src、android/res、AndroidManifest.xml、patch_moonlight.py 和构建脚本中。
 本 Android 组合程序依 GNU General Public License 第 3 版提供，许可全文见同目录 LICENSE。
 可按该许可使用、研究、修改和再分发。程序按原样提供，不附带任何担保。
@@ -27,7 +27,8 @@ https://github.com/moonlight-stream/moonlight-common-c/tree/874ac9548f1bd6f095ef
   source/SHA256SUMS.txt                     Archive checksums
 
 Native library
-  libmoonlight-core.so from the official Moonlight v12.2 non-root APK
+  libmoonlight-core.so built from Moonlight v12.2 sources with a local
+  RTP packet counter. See android/native_stats.py and android/packet_stats.h.
   https://github.com/moonlight-stream/moonlight-android/releases/tag/v12.2
   Includes ENet (MIT), nanors (MIT), SDL-derived controller utilities (zlib),
   Opus 1.6.1 (BSD), OpenSSL 4.0.2 libcrypto (Apache License 2.0) and Android NDK

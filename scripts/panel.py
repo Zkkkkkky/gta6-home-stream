@@ -7,6 +7,7 @@ import queue
 import re
 import sys
 import threading
+import time
 import traceback
 import tkinter as tk
 from tkinter import messagebox, ttk
@@ -14,7 +15,8 @@ from tkinter import messagebox, ttk
 import host
 from launcher_dialog import edit_launcher
 from pairing_watch import PairingWatch
-from remote_dialog import edit_remote
+from remote_dialog import edit_remote, _read_status
+from remote_path import PathMonitor, PathSample
 
 PROFILE = host.ROOT / "launcher.json"
 FONT = "Microsoft YaHei UI"
@@ -56,6 +58,11 @@ class Panel:
         self.test = test
         self.retries = 0
         self.watch = PairingWatch()
+        self.path_monitor = PathMonitor()
+        self.path_status = self.path_timer = None
+        self.path_selection = (None, None)
+        self.path_generation = 0
+        self.path_refresh = 0
         self.address = ""
         root.title("GTA6 家庭串流")
         root.configure(bg=PAPER)
@@ -111,11 +118,14 @@ class Panel:
         row.pack(fill="x", pady=(14, 0))
         self.devices = ttk.Button(row, text="已配对设备", command=self.manage)
         self.devices.pack(side="left", ipady=2)
-        ttk.Button(row, text="异地串流", command=lambda: edit_remote(self.root)).pack(side="left", padx=(8, 0), ipady=2)
+        ttk.Button(row, text="异地串流", command=self.remote_settings).pack(side="left", padx=(8, 0), ipady=2)
         ttk.Button(row, text="查看说明", command=lambda: os.startfile(host.ROOT / "使用说明.txt")).pack(side="left", padx=8, ipady=2)
         self.action = ttk.Button(row, text="重新连接", command=self.restart)
         self.action.pack(side="right", ipady=2)
-        label(body, "关闭面板后仍可串流。停止服务请右键托盘的 Sunshine 图标。", GREY, 9).pack(anchor="w", pady=(12, 0))
+        self.path_label = label(body, "正在读取异地串流状态…", GREY, 9, True)
+        self.path_label.config(wraplength=max(395, self.ip.winfo_reqwidth() * 3))
+        self.path_label.pack(anchor="w", pady=(11, 0))
+        label(body, "关闭面板后仍可串流。停止服务请右键托盘的 Sunshine 图标。", GREY, 9).pack(anchor="w", pady=(4, 0))
         self.refresh_profile()
         root.update_idletasks()
         root.geometry("+%d+%d" % (max(0, (root.winfo_screenwidth()-root.winfo_reqwidth())//2),
@@ -123,6 +133,47 @@ class Panel:
         if not test:
             self.restart()
             root.after(125, self.process)
+            self.path_timer = root.after(1200, self.poll_path)
+
+    def remote_settings(self):
+        self.path_generation += 1
+        if self.path_timer is not None:
+            self.root.after_cancel(self.path_timer)
+            self.path_timer = None
+        self.path_label.config(text="正在核对异地串流设置…", fg=GREY)
+        confirmed = edit_remote(self.root)
+        if confirmed is not None:
+            self.path_monitor = PathMonitor()
+            self.path_selection = confirmed
+        self.path_refresh = 0
+        self.poll_path()
+
+    def poll_path(self):
+        """One serial worker per sample. Do not delay PIN/launcher processing."""
+        self.path_timer = None
+        generation, monitor = self.path_generation, self.path_monitor
+        status, refresh, selection = self.path_status, self.path_refresh, self.path_selection
+
+        def check():
+            current, deadline = status, refresh
+            try:
+                if time.monotonic() >= deadline:
+                    current = _read_status()
+                    deadline = time.monotonic() + 30
+                sample = monitor.sample(current, *selection)
+            except Exception:
+                current, deadline = None, 0
+                sample = PathSample("unknown")
+
+            def show():
+                if generation != self.path_generation:
+                    return
+                self.path_status, self.path_refresh = current, deadline
+                self.path_label.config(text=sample.label(), fg=BLUE if sample.kind == "direct" else GREY)
+                self.path_timer = self.root.after(sample.interval * 1000, self.poll_path)
+            self.queue.put(show)
+
+        threading.Thread(target=check, daemon=True).start()
 
     def refresh_profile(self):
         try:

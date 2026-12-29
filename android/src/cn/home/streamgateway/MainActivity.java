@@ -33,6 +33,7 @@ import android.widget.TextView;
 import com.limelight.HomeRenderer;
 import com.limelight.BuildConfig;
 import com.limelight.HomeStream;
+import com.limelight.RemoteRecovery;
 import com.limelight.R;
 import com.limelight.preferences.StreamSettings;
 
@@ -54,6 +55,7 @@ public final class MainActivity extends Activity implements HomeStream.Listener 
     private SharedPreferences options;
     // A play request belongs to a button press. Never restore it with the activity.
     private enum Action { IDLE, PAIR, CHECK, PLAY, RETRY }
+    private final RemoteRecovery recovery = new RemoteRecovery();
     private Action action = Action.IDLE;
     private boolean foreground, busy;
     private String status, pin;
@@ -61,7 +63,8 @@ public final class MainActivity extends Activity implements HomeStream.Listener 
     private AlertDialog cancelPrompt;
     private Button connect, edit, settings, updateButton;
     private Button localMode, remoteMode, remoteTest;
-    private Switch saver;
+    private Switch saver, adaptive, stats;
+    private TextView remoteHelp;
     private TextView message, code, caption, profile, headingLabel;
 
     @Override protected void onCreate(Bundle state) {
@@ -176,7 +179,13 @@ public final class MainActivity extends Activity implements HomeStream.Listener 
         }
         status = remote() ? "正在通过 Tailscale 连接…" : "正在连接家中电脑…";
         refresh();
-        home.connect(address());
+        if (action == Action.RETRY && remote()) {
+            if (recovery.expired(SystemClock.elapsedRealtime())) {
+                onError("恢复超时。请检查专网连接后点「开始游戏」。");
+                return;
+            }
+            home.recover(address());
+        } else home.connect(address());
     }
 
     private void cancel() {
@@ -184,6 +193,7 @@ public final class MainActivity extends Activity implements HomeStream.Listener 
         if (pin != null) reconnectAfter = SystemClock.elapsedRealtime() + 7000;
         handler.removeCallbacks(start);
         home.cancel();
+        recovery.reset();
         action = Action.IDLE;
         busy = false;
         pin = status = null;
@@ -201,6 +211,7 @@ public final class MainActivity extends Activity implements HomeStream.Listener 
                 return;
             }
             action = home.hasPairing() ? Action.PLAY : Action.PAIR;
+            recovery.reset();
             begin();
         } else if (pin == null) {
             cancel();
@@ -257,6 +268,26 @@ public final class MainActivity extends Activity implements HomeStream.Listener 
         onStatus(text);
     }
 
+    @Override public void onTransient(String text) {
+        if (action == Action.RETRY && remote() && foreground && !isFinishing())
+            scheduleRecovery(0, 0, false, text);
+        else onError(text);
+    }
+
+    private void scheduleRecovery(long played, int cap, boolean lower, String failure) {
+        int delay = recovery.retry(SystemClock.elapsedRealtime(), played, cap, lower);
+        if (delay < 0) {
+            onError(failure + " 已停止自动重连，请点「开始游戏」接回。");
+            return;
+        }
+        action = Action.RETRY;
+        busy = true;
+        String reason = lower ? "网络持续拥堵，降至 " + cap + " kbps。" : "异地连接中断。";
+        onStatus(reason + (delay + 999) / 1000 + " 秒后接回游戏（第 " + recovery.attempts() + "/4 次）。");
+        handler.removeCallbacks(start);
+        handler.postDelayed(start, delay);
+    }
+
     @Override public void onChecked(String text) {
         busy = false;
         action = Action.IDLE;
@@ -268,11 +299,22 @@ public final class MainActivity extends Activity implements HomeStream.Listener 
             cancel();
             return;
         }
+        if (action == Action.RETRY && remote() && recovery.expired(SystemClock.elapsedRealtime())) {
+            onError("自动重连已超时，请点「开始游戏」接回。");
+            return;
+        }
         busy = false;
         updateControls();
         onStatus("正在打开 GTA6…");
         stream.putExtra("homeRetry", action == Action.PLAY);
+        stream.putExtra("homeResumeOnly", action == Action.RETRY);
         stream.putExtra("remoteDataSaver", remote() && options.getBoolean("remoteSaver", true));
+        if (remote()) {
+            stream.putExtra("remoteAdaptive", options.getBoolean("remoteAdaptive", true));
+            stream.putExtra("remoteStats", options.getBoolean("remoteStats", true));
+            stream.putExtra("remoteCap", recovery.cap());
+            stream.putExtra("remoteAllowChangeAt", recovery.allowChangeAt());
+        }
         startActivityForResult(stream, PLAY);
     }
 
@@ -280,8 +322,13 @@ public final class MainActivity extends Activity implements HomeStream.Listener 
         super.onActivityResult(request, result, data);
         if (updates.result(request, result)) return;
         if (request == PLAY) {
-            // Only the initial, manually launched game can request one RTSP retry.
-            if (action == Action.PLAY && result == RESULT_FIRST_USER && !isFinishing()) {
+            // Only an active play request may start recovery. Ignore stale Activity results.
+            if (busy || (action != Action.PLAY && action != Action.RETRY)) return;
+            if (remote() && data != null && !isFinishing()
+                    && (result == RemoteRecovery.LOST || result == RemoteRecovery.ADAPT)) {
+                scheduleRecovery(data.getLongExtra("remotePlayed", 0), data.getIntExtra("remoteCap", 0),
+                        result == RemoteRecovery.ADAPT, "异地串流中断。");
+            } else if (action == Action.PLAY && result == RESULT_FIRST_USER && !isFinishing()) {
                 action = Action.RETRY;
                 busy = true;
                 status = "连接暂时中断，12 秒后重试一次…";
@@ -305,6 +352,12 @@ public final class MainActivity extends Activity implements HomeStream.Listener 
         localMode.setBackground(shape(away ? 0xff2c395c : MINT, 12));
         remoteMode.setBackground(shape(away ? MINT : 0xff2c395c, 12));
         saver.setVisibility(away ? View.VISIBLE : View.GONE);
+        adaptive.setVisibility(away ? View.VISIBLE : View.GONE);
+        stats.setVisibility(away ? View.VISIBLE : View.GONE);
+        remoteHelp.setVisibility(away ? View.VISIBLE : View.GONE);
+        remoteHelp.setText(adaptive.isChecked()
+                ? "持续拥堵时会短暂重连以降低码率。断线只接回原游戏。"
+                : "断线会尝试接回原游戏，码率按当前设置。");
         remoteTest.setVisibility(away ? View.VISIBLE : View.GONE);
         remoteTest.setEnabled(!busy);
         remoteTest.setAlpha(busy ? 0.55f : 1f);
@@ -439,6 +492,12 @@ public final class MainActivity extends Activity implements HomeStream.Listener 
             refresh();
         });
         add(controls, saver, 0);
+        adaptive = remoteSwitch("弱网自动降码率", "remoteAdaptive");
+        stats = remoteSwitch("显示实时网络数据", "remoteStats");
+        add(controls, adaptive, 0);
+        add(controls, stats, 0);
+        remoteHelp = label("", 13, SOFT);
+        add(controls, remoteHelp, 3);
         settings = button("画质与手柄设置", false);
         settings.setOnClickListener(v -> {
             cancel();
@@ -475,6 +534,20 @@ public final class MainActivity extends Activity implements HomeStream.Listener 
         add(controls, links, 5);
         setContentView(page);
         refresh();
+    }
+
+    private Switch remoteSwitch(String title, String key) {
+        Switch toggle = new Switch(this);
+        toggle.setText(title);
+        toggle.setTextColor(WHITE);
+        toggle.setTextSize(15);
+        toggle.setMinHeight(dp(46));
+        toggle.setChecked(options.getBoolean(key, true));
+        toggle.setOnCheckedChangeListener((v, enabled) -> {
+            options.edit().putBoolean(key, enabled).apply();
+            refresh();
+        });
+        return toggle;
     }
 
     private void selectMode(boolean away) {

@@ -15,7 +15,8 @@ JAVA = ANDROID / "src/com/limelight"
 SOURCE = ROOT / "source/moonlight-android-12.2-full.zip"
 PREFIX = "moonlight-android-12.2/app/src/main/java/com/limelight/"
 FILES = ("Game.java", "nvstream/NvConnection.java", "nvstream/http/NvHTTP.java",
-         "nvstream/http/PairingManager.java", "utils/Dialog.java", "preferences/StreamSettings.java")
+         "nvstream/http/PairingManager.java", "utils/Dialog.java", "preferences/StreamSettings.java",
+         "binding/video/MediaCodecDecoderRenderer.java")
 
 
 class RemotePatchTests(unittest.TestCase):
@@ -79,6 +80,110 @@ class RemotePatchTests(unittest.TestCase):
             self.assertIn(item, route)
         self.assertNotIn("bindProcessToNetwork(", route)
 
+    def test_recovery_never_relaunches_or_interrupts_a_new_session(self):
+        self.assertIn('savedInstanceState != null || getIntent().getBooleanExtra("homeResumeOnly"', self.game)
+        self.assertIn("conn.requireExistingGame()", self.game)
+        gate = self.conn.index("if (homeResumeOnly && h.getCurrentGame(serverInfo) != app.getAppId())")
+        for verb in ("resume", "launch"):
+            call = self.conn.index('h.launchApp(context, "' + verb + '"')
+            self.assertLess(gate, call)
+            self.assertIn("if (homeStopped) return false;", self.conn[call-100:call])
+        self.assertIn("conn.cancelPendingStart();", self.game)
+        self.assertIn("if (client != null) client.cancelHomeCalls();", self.conn)
+        self.assertLess(self.http.index("homeCall = call;"), self.http.index("Response response = call.execute();"))
+        self.assertLess(self.conn.index("connectionAllowed.acquire();"), self.conn.index("if (!startApp())"))
+        self.assertIn("if (!started) connectionAllowed.release();", self.conn)
+        self.assertEqual(self.conn.count("connectionAllowed.release();"), 2)
+        self.assertIn("displayedFailureDialog || !connecting) return;", self.game)
+        self.assertIn("if (!homeOwnsCore) return;", self.conn)
+        self.assertEqual(self.conn.count("homeOwnsCore = false;"), 2)
+        self.assertLess(self.conn.index("homeOwnsCore = true;"), self.conn.index("MoonBridge.setupBridge("))
+        result = self.game.split("private void returnToHost(", 1)[1].split("\n    }", 1)[0]
+        self.assertIn("stopConnection();", result)
+        self.assertNotIn("quitApp(", result)
+
+    def test_start_stop_race(self):
+        """Run the actual patched semaphore/ownership blocks against controllable HTTP and JNI."""
+        java = shutil.which("java") or ROOT.parent / "串流项目/build/android-tools/jdk-17.0.21.1+2/bin/java.exe"
+        if not Path(java).is_file():
+            self.skipTest("JDK required")
+        c = self.conn
+        fields = c[c.index("private boolean homeResumeOnly;"):c.index("public void requireExistingGame")]
+        stop = c[c.index("public void stop()"):c.index("private InetAddress resolveServerAddress")]
+        start = c[c.index("public void run() {", c.index("public void start(final AudioRenderer")):]
+        wrapper = start[:start.index("context.connListener = connectionListener;")]
+        acquire = start[start.index("synchronized (homeOwner)"):start.index("MoonBridge.setupBridge(")]
+        complete = start[start.index("if (ret != 0) {"):start.index("}).start();")]
+        source = self.stage / "Race.java"
+        source.write_text("""
+import java.util.concurrent.*;
+class Race implements Runnable {
+    static final Semaphore connectionAllowed = new Semaphore(1);
+    static void check(boolean ok) { if (!ok) throw new AssertionError(); }
+    static class MoonBridge {
+        static int stopped, interrupted;
+        static void interruptConnection(){ interrupted++; }
+        static void stopConnection(){ stopped++; }
+        static void cleanupBridge(){}
+    }
+    static class NvHTTP {
+        CountDownLatch done = new CountDownLatch(1);
+        void cancelHomeCalls() { done.countDown(); }
+    }
+    Race context = this, connectionListener = this, streamConfig = this;
+    Race getApp(){ return this; }
+    String getAppName(){ return "test"; }
+    void stageFailed(String n, int i, int j){ throw new AssertionError(); }
+    CountDownLatch http = new CountDownLatch(1);
+    int ret;
+    boolean pending;
+""" + fields + stop + wrapper + """
+        NvHTTP h = new NvHTTP();
+        homeClient = h;
+        if (homeStopped) return;
+        http.countDown();
+        if (pending) {
+            try { check(h.done.await(2, TimeUnit.SECONDS)); }
+            catch (InterruptedException e){ throw new AssertionError(e); }
+        }
+        synchronized (MoonBridge.class) {
+""" + acquire + complete + """
+    public static void main(String[] args) throws Exception {
+        Race old = new Race(), waiting = new Race(), failed = new Race(), current = new Race();
+        old.run();
+        check(old.started && connectionAllowed.availablePermits() == 0);
+        Thread thread = new Thread(waiting);
+        thread.start();
+        long until = System.nanoTime() + 2000000000L;
+        while (!connectionAllowed.hasQueuedThreads() && System.nanoTime() < until) Thread.yield();
+        check(connectionAllowed.hasQueuedThreads() && waiting.http.getCount() == 1);
+        waiting.stop();
+        old.stop();
+        thread.join(2000);
+        check(!thread.isAlive() && waiting.http.getCount() == 1 && connectionAllowed.availablePermits() == 1);
+        Race pending = new Race();
+        pending.pending = true;
+        Thread call = new Thread(pending);
+        call.start();
+        check(pending.http.await(2, TimeUnit.SECONDS));
+        pending.stop();
+        call.join(1000);
+        check(!call.isAlive() && !pending.started && connectionAllowed.availablePermits() == 1);
+        failed.ret = -1;
+        failed.run();
+        check(!failed.started && connectionAllowed.availablePermits() == 1);
+        current.run();
+        old.stop();
+        failed.stop();
+        check(MoonBridge.interrupted == 1 && MoonBridge.stopped == 1 && connectionAllowed.availablePermits() == 0);
+        current.stop();
+        current.stop();
+        check(MoonBridge.interrupted == 2 && MoonBridge.stopped == 2 && connectionAllowed.availablePermits() == 1);
+    }
+}
+""", encoding="utf-8")
+        subprocess.run([str(java), "-Dfile.encoding=UTF-8", "--source", "17", str(source)], check=True, timeout=15)
+
     def test_probe_never_launches_or_pairs(self):
         run = self.home.split("@Override public void run()", 1)[1].split("catch (InterruptedException", 1)[0]
         self.assertLess(run.index("if (testOnly && !remote)"), run.index("Intent intent = prepare();"))
@@ -138,7 +243,7 @@ class SystemClock { static long elapsedRealtime() { return 100; } }
             self.skipTest("Install JDK 17 to run the isolated Java checks")
         predicates = self.home[self.home.index("public static boolean isHomeAddress"):
                                self.home.index("public static boolean isTrustedRemoteHost")]
-        limits = self.game[self.game.index("if (remoteStream &&"):self.game.index("tombstonePrefs = Game.this")]
+        limits = self.game[self.game.index("if (remoteStream &&"):self.game.index("if (remoteStream) {\n            boolean adaptive")]
         source = self.stage / "Check.java"
         source.write_text("""
 class Check {

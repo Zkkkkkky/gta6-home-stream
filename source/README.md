@@ -25,7 +25,9 @@ Get-Content -LiteralPath .\SHA256SUMS.txt | ForEach-Object {
 
 ## 复建家庭版
 
-在工程根目录下执行。使用 Windows、PowerShell 7、Python 3.11+、curl.exe、JDK 17 与 Android SDK Build Tools。工具根目录通过 `-Tools` 指定，目录结构须与 `android/build.ps1` 中的 `$jdk`、`$sdk` 一致。示例路径下放置 `jdk-17.0.21.1+2/bin` 和 `android-15`，后者应含 aapt2、zipalign、core-lambda-stubs.jar 与 lib/apksigner.jar。首次运行还会下载并按 SHA-256 验证 API 37 的平台文件、D8、原始上游标签包、官方 nonRoot APK 及 14 个依赖。
+在工程根目录下执行。使用 Windows、PowerShell 7、Python 3.11+、curl.exe、JDK 17 与 Android SDK Build Tools。工具根目录通过 `-Tools` 指定，目录结构须与 `android/build.ps1` 中的 `$jdk`、`$sdk` 一致。示例路径下放置 `jdk-17.0.21.1+2/bin` 和 `android-15`，后者应含 aapt2、zipalign、core-lambda-stubs.jar 与 lib/apksigner.jar。首次运行还会下载并按 SHA-256 验证 API 37 的平台文件、D8、原始上游标签包及 14 个依赖。
+
+从 2.4.0 起，还需把 [Windows 版 Android NDK r28c](https://dl.google.com/android/repository/android-ndk-r28c-windows.zip) 保存为工具根目录中的 `ndk-r28c.zip`。构建脚本首次提取前验证 SHA-256 为 `6bec98ac2354d8a919760889a1a41d020132e5e8cfa1b1fe51610a72c36a466b`，后续复用本机 `runtime/android-native` 下的工具链。
 
 ```powershell
 pwsh -NoProfile -File .\android\build.ps1 -Tools "C:\AndroidTools" -StageOnly
@@ -33,7 +35,8 @@ pwsh -NoProfile -File .\android\build.ps1 -Tools "C:\AndroidTools" -StageOnly
 
 - `android/compile.py` 读取原始上游 ZIP 的 Java 与资源，复制到全新暂存目录。它使用 `android/patch_moonlight.py` 和本地源码加入家庭入口与配对流程，并将 LICENSE、NOTICE.txt 打包到 assets。
 - `android/fetch-deps.py` 固定所有 JAR/AAR 的 URL 和 SHA-256。它会核对原始缓存并重新生成 Android 类路径，提取 AndroidX Startup 资源和 OkHttp 的 PublicSuffixDatabase.list。
-- 构建使用官方 nonRoot APK 中的四份 `libmoonlight-core.so`，没有复用官方 DEX 或官方签名。核对 `UPSTREAM.txt` 的四项库摘要可验证它们的来源。无需安装另一个 Moonlight 应用。
+- `android/native_stats.py` 核对本目录的 `moonlight-android-12.2-full.zip`，在暂存源码中加入 `android/packet_stats.h` 的视频 RTP 计数器及 JNI 读取入口，由 NDK 编译四个 ABI 的 `libmoonlight-core.so`。原版库哈希保留在 `UPSTREAM.txt` 中供历史版本对照。无需安装另一个 Moonlight 应用。
+- `android/patch_stats.py` 和 `android/patch_recovery.py` 接入统计、弱网降码率和原会话恢复。控制请求和原生会话共用单连接限制。关闭页面会取消尚未完成的请求。异地码率限制仅作用于当次游玩。
 - `-StageOnly` 保留验证后的暂存产物，不覆盖 `mobile/`。全新环境将自行创建签名身份。不同签名不能直接覆盖安装，复建所得 APK 不保证逐字节等同。
 
 ## 发布家庭网更新

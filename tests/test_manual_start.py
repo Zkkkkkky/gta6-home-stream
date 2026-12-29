@@ -62,6 +62,8 @@ class ManualStartTests(unittest.TestCase):
         actions = section("@Override protected void onNewIntent", "@Override protected void onPause")
         results = section("@Override public void onStatus", "private void refresh()")
         code = HARNESS.replace("/*STATE*/", state).replace("/*METHODS*/", actions + results)
+        recovery = (SRC / "com/limelight/RemoteRecovery.java").read_text(encoding="utf-8")
+        code += recovery[recovery.index("public final class"):].replace("public final class", "final class")
         with TemporaryDirectory() as tmp:
             source = Path(tmp) / "Check.java"
             source.write_text(code, encoding="utf-8")
@@ -100,16 +102,18 @@ class Check extends Activity {
         Runnable queued;
         void removeCallbacks(Runnable r) { queued = null; }
         void postDelayed(Runnable r, long delay) {
-            if (queued != null || delay != 12000) throw new AssertionError("Unexpected timer");
+            if (queued != null || (delay != 12000 && delay != 1800 && delay != 3500
+                    && delay != 6500 && delay != 10000)) throw new AssertionError("Unexpected timer");
             queued = r;
         }
         void fire() { Runnable r = queued; queued = null; if (r != null) r.run(); }
     }
     static class FakeHome {
         boolean paired;
-        int calls;
+        int calls, recoveries;
         boolean hasPairing() { return paired; }
         void connect(String ip) { calls++; }
+        void recover(String ip) { calls++; recoveries++; }
         void cancel() {}
     }
     static class FakeUpdates {
@@ -136,6 +140,55 @@ class Check extends Activity {
         }
     }
     static void expect(boolean ok) { if (!ok) throw new AssertionError(); }
+    void lost() {
+        onActivityResult(PLAY, RemoteRecovery.LOST, new Intent());
+    }
+    void interrupted() {
+        away = home.paired = true;
+        onResume();
+        lost();
+        handler.fire();
+        expect(home.calls == 0);
+        pressConnect();
+        onReady(new Intent());
+        lost();
+        lost(); // duplicate callback while a retry is already queued
+        expect(busy && action == Action.RETRY);
+        expect(recovery.attempts() == 1);
+        pressConnect(); // cancel while waiting
+        handler.fire();
+        expect(!busy && home.calls == 1 && home.recoveries == 0);
+        pressConnect();
+        onReady(new Intent());
+        lost();
+        handler.fire();
+        expect(home.recoveries == 1);
+        for (int i = 1; i < 5; i++) {
+            onTransient("unavailable");
+            handler.fire();
+        }
+        expect(!busy && action == Action.IDLE && home.recoveries == 4);
+        pressConnect();
+        onReady(new Intent());
+        onActivityResult(PLAY, RemoteRecovery.ADAPT, new Intent());
+        handler.fire();
+        expect(home.recoveries == 5);
+        Intent recovered = new Intent();
+        onReady(recovered);
+        expect(recovered.resumeOnly && recovered.cap == 5600);
+        lost();
+        onNewIntent(new Intent()); // do not restart on icon tap
+        handler.fire();
+        expect(!busy && home.recoveries == 5);
+        pressConnect();
+        onReady(new Intent());
+        lost();
+        foreground = false;
+        handler.fire();
+        onResume();
+        handler.fire();
+        expect(!busy && home.recoveries == 5);
+    }
     void exercise(boolean remote) {
         away = remote;
         home.paired = true;
@@ -198,13 +251,22 @@ class Check extends Activity {
     public static void main(String[] args) {
         new Check().exercise(false);
         new Check().exercise(true);
+        new Check().interrupted();
     }
 }
 class Intent {
     static final String ACTION_MAIN = "main";
     String getAction() { return ACTION_MAIN; }
-    boolean retry;
-    void putExtra(String name, boolean value) { if (name.equals("homeRetry")) retry = value; }
+    boolean retry, resumeOnly;
+    int cap;
+    void putExtra(String name, boolean value) {
+        if (name.equals("homeRetry")) retry = value;
+        if (name.equals("homeResumeOnly")) resumeOnly = value;
+    }
+    void putExtra(String name, int value) { if (name.equals("remoteCap")) cap = value; }
+    void putExtra(String name, long value) {}
+    long getLongExtra(String name, long value) { return 15000L; }
+    int getIntExtra(String name, int value) { return 5600; }
 }
 abstract class Activity {
     protected void onResume() {}
@@ -215,6 +277,7 @@ abstract class Activity {
     public abstract void onReady(Intent i);
     public abstract void onChecked(String detail);
     public abstract void onError(String detail);
+    public abstract void onTransient(String detail);
 }
 """
 
