@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="com.limelight"
+    android:versionCode="5"
+    android:versionName="2.2">
+    <uses-sdk android:minSdkVersion="30" android:targetSdkVersion="35" />
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-feature android:name="android.hardware.gamepad" android:required="false" />
+    <uses-feature android:name="android.hardware.usb.host" android:required="false" />
+    <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
+    <application
+        android:allowBackup="false"
+        android:networkSecurityConfig="@xml/network_security_config"
+        android:extractNativeLibs="true"
+        android:enableOnBackInvokedCallback="false"
+        android:appCategory="game"
+        android:localeConfig="@xml/locales_config"
+        android:icon="@drawable/app_icon"
+        android:label="GTA6 家庭串流"
+        android:theme="@style/AppTheme">
+        <provider android:name="cn.home.streamgateway.UpdateProvider"
+            android:authorities="cn.home.streamgateway.updates"
+            android:exported="false" android:grantUriPermissions="true" />
+        <provider android:name="androidx.startup.InitializationProvider"
+            android:authorities="cn.home.streamgateway.androidx-startup" android:exported="false">
+            <meta-data android:name="okhttp3.internal.platform.PlatformInitializer"
+                android:value="androidx.startup" />
+        </provider>
+        <meta-data android:name="com.android.graphics.intervention.wm.allowDownscale" android:value="false" />
+        <meta-data android:name="android.game_mode_config" android:resource="@xml/game_mode_config" />
+        <activity
+            android:name="cn.home.streamgateway.MainActivity"
+            android:exported="true"
+            android:configChanges="orientation|screenSize|smallestScreenSize|keyboardHidden|keyboard|screenLayout"
+            android:theme="@style/Gateway"
+            android:launchMode="singleTask"
+            android:resizeableActivity="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <activity android:name="com.limelight.Game" android:exported="false"
+            android:configChanges="mcc|mnc|locale|touchscreen|keyboard|keyboardHidden|navigation|screenLayout|fontScale|uiMode|orientation|screenSize|smallestScreenSize|layoutDirection"
+            android:noHistory="true" android:supportsPictureInPicture="true"
+            android:resizeableActivity="true" android:preferMinimalPostProcessing="true"
+            android:theme="@style/StreamTheme">
+            <meta-data android:name="com.nvidia.immediateInput" android:value="true" />
+            <meta-data android:name="com.nvidia.rawCursorInput" android:value="true" />
+        </activity>
+        <activity android:name="com.limelight.preferences.StreamSettings" android:exported="false"
+            android:configChanges="mcc|mnc|touchscreen|keyboard|keyboardHidden|navigation|screenLayout|fontScale|uiMode|orientation|screenSize|smallestScreenSize|layoutDirection"
+            android:label="串流设置" android:resizeableActivity="true" />
+        <service android:name="com.limelight.binding.input.driver.UsbDriverService" android:exported="false" />
+    </application>
+</manifest>

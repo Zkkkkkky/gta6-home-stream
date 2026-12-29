@@ -1,0 +1,77 @@
+# 家庭串流 Android 版源码与构建记录
+
+2026-12-29 的集成版以 [Moonlight for Android v12.2](https://github.com/moonlight-stream/moonlight-android/releases/tag/v12.2) 为基础。应用 ID 为 `cn.home.streamgateway`。改动、构建脚本和声明在相邻的 `android/`。保留该目录和本目录即可查阅上游实现与本地差异。归档只使用公开的上游源文件和依赖源码，没有从本机运行目录打包签名密钥、主机配置、配对记录或日志。OpenSSL 源树有上游自带的测试证书及测试密钥样本。
+
+## 本地归档
+
+| 文件 | 内容 |
+| --- | --- |
+| moonlight-android-12.2-full.zip | 完整上游 Android 树，已按原路径补齐 moonlight-common-c 及其 ENet、nanors 子模块，共 617 个文件。含原版 Gradle 工程、NDK 脚本、Opus 和 OpenSSL 预编译静态库 |
+| moonlight-mobile-deps-android.zip | 官方构建上述静态库使用的脚本、Opus 和 OpenSSL 源码。只含 Android 构建所需的子模块。Apple 平台所用 SDL、FFmpeg 与 OpenSSL 的额外测试子模块不参与此次构建 |
+| moonlight-jvm-sources.zip | Maven Central、Google Maven 和 JitPack 发布的 14 个 Java/Kotlin 源码包。内附 SHA256-URLs.txt |
+| SHA256SUMS.txt | 此目录内归档的 SHA-256，可在此目录运行 `sha256sum -c SHA256SUMS.txt` 逐个核对 |
+| UPSTREAM.txt | 各 Git 提交和原始下载文件的 SHA-256，官方 APK 和各 ABI 库的 SHA-256，Java 依赖下载地址与原始文件校验值 |
+
+Windows PowerShell 也可在本目录执行以下命令检查归档。
+
+```powershell
+Get-Content -LiteralPath .\SHA256SUMS.txt | ForEach-Object {
+    $expected, $file = $_ -split '  ', 2
+    if ((Get-FileHash -Algorithm SHA256 -LiteralPath $file).Hash -ne $expected) { throw $file }
+}
+```
+
+归档保留源文件内容和可执行位，没有 Git 历史。这里的 Android 完整包已展开子模块，文件哈希与 GitHub 标签下载包不同。对照原始源码时以固定提交和 Git 树为准。原始 ZIP 若由服务器重新生成，容器字节可能变化，请核对文件内容后再决定是否更新校验值。
+
+## 复建家庭版
+
+在工程根目录下执行。使用 Windows、PowerShell 7、Python 3.11+、curl.exe、JDK 17 与 Android SDK Build Tools。工具根目录通过 `-Tools` 指定，目录结构须与 `android/build.ps1` 中的 `$jdk`、`$sdk` 一致。示例路径下放置 `jdk-17.0.21.1+2/bin` 和 `android-15`，后者应含 aapt2、zipalign、core-lambda-stubs.jar 与 lib/apksigner.jar。首次运行还会下载并按 SHA-256 验证 API 37 的平台文件、D8、原始上游标签包、官方 nonRoot APK 及 14 个依赖。
+
+```powershell
+pwsh -NoProfile -File .\android\build.ps1 -Tools "C:\AndroidTools" -StageOnly
+```
+
+- `android/compile.py` 读取原始上游 ZIP 的 Java 与资源，复制到全新暂存目录。它使用 `android/patch_moonlight.py` 和本地源码加入家庭入口与配对流程，并将 LICENSE、NOTICE.txt 打包到 assets。
+- `android/fetch-deps.py` 固定所有 JAR/AAR 的 URL 和 SHA-256。它会核对原始缓存并重新生成 Android 类路径，提取 AndroidX Startup 资源和 OkHttp 的 PublicSuffixDatabase.list。
+- 构建使用官方 nonRoot APK 中的四份 `libmoonlight-core.so`，没有复用官方 DEX 或官方签名。核对 `UPSTREAM.txt` 的四项库摘要可验证它们的来源。无需安装另一个 Moonlight 应用。
+- `-StageOnly` 保留验证后的暂存产物，不覆盖 `mobile/`。全新环境将自行创建签名身份。不同签名不能直接覆盖安装，复建所得 APK 不保证逐字节等同。
+
+## 发布家庭网更新
+
+2.0、2.1 需要手动覆盖安装一次 2.2，保留应用数据。从 2.2 开始，应用会在从桌面打开时检查更新，首页也有手动入口。发布后续版本时，在保留原签名身份的电脑上执行以下步骤。
+
+1. 递增 `android/AndroidManifest.xml` 中的 `android:versionCode`（2.2 为 5），填写新的 `android:versionName`。保持应用 ID 和签名不变。为签名保留本机的 `runtime/keys`，不要随源码或安装包一起分发。
+2. 在项目根目录运行 `pwsh -NoProfile -File .\android\build.ps1`。有自定义工具路径时加上 `-Tools`。构建脚本校验 APK，调用 `android/SignRelease.java` 用同一私钥签署更新信息，再将 `mobile/GTA6-Home.apk` 和 `mobile/update.json` 发布到本机。仅测试时使用 `-StageOnly`。额外的 `-TestBaseline` 用于在模拟器暂存版本号 4 的升级起点。
+3. 在已配置的家庭电脑上打开串流面板，保持串流服务在线。更新服务在家庭网地址的 TCP 48152 端口读取这两个文件，发布新包后无须重启串流。首次安装只需把 APK 交给手机。手机端校验版本信息签名、APK 大小、SHA-256、应用 ID、版本和签名证书，用户确认后由 Android 安装。
+
+## 原始 Android 工程与 JNI
+
+解压 `moonlight-android-12.2-full.zip` 后进入 `moonlight-android-12.2/`。也可从 [v12.2 标签](https://github.com/moonlight-stream/moonlight-android/tree/v12.2) 克隆并执行 `git submodule update --init --recursive`。解压版已含子模块，无需这条 Git 命令。
+
+上游指定 JDK 17 源码级别、Android Gradle Plugin 9.4.0、Gradle 9.7.1、compileSdk 37、NDK 29.0.14206865。安装相应工具并配置 Android SDK 路径后运行 `gradlew.bat :app:assembleNonRootRelease`，或在 Linux 上运行 `./gradlew :app:assembleNonRootRelease`。这是**上游版**，保留其 `.unofficial` 后缀。原生链路由 `app/build.gradle` 的 `externalNativeBuild.ndkBuild` 调用 `app/src/main/jni/Android.mk`，传入 `PRODUCT_FLAVOR=nonRoot`。见 [官方构建文件](https://github.com/moonlight-stream/moonlight-android/blob/v12.2/app/build.gradle)。
+
+只编译 JNI 时，可以从上游 Android 根目录使用 NDK 的 ndk-build。下例为 Linux 命令，Windows 对应 ndk-build.cmd。
+
+```sh
+cd app/src/main
+"$ANDROID_HOME/ndk/29.0.14206865/ndk-build" NDK_PROJECT_PATH=. APP_BUILD_SCRIPT=jni/Android.mk NDK_APPLICATION_MK=jni/Application.mk PRODUCT_FLAVOR=nonRoot APP_ABI="armeabi-v7a arm64-v8a x86 x86_64" NDK_DEBUG=0
+```
+
+`jni/Application.mk` 指定 android-21 和 16 KB 页支持。`jni/moonlight-core/Android.mk` 将 JNI 桥接、moonlight-common-c、ENet、nanors、控制器辅助代码，与 NDK cpufeatures、libopus.a 和 libcrypto.a 一起链接。自行编译的库应按 ABI 放到自己的测试构建内，保留原有官方文件及其校验值。
+
+## 原生静态库的来源
+
+[上游更新记录](https://github.com/moonlight-stream/moonlight-android/commit/31b700304a9eb2827516f52c33d9da0845fc1ece) 指向 [moonlight-mobile-deps 的 Android CI](https://github.com/cgutman/moonlight-mobile-deps/blob/419349aa689e8749a9fb91a22dc45531ddd3df45/.github/workflows/build.yml)。该版本由 GitHub Actions 构建，采用 Opus 1.6.1 和 OpenSSL 4.0.2。以这次提交为准，源树内旧 Build.txt 仍提及 AppVeyor。
+
+用 Linux x86-64、Ubuntu 24.04、NDK 29.0.14206865、autoconf、automake、libtool、Perl、make、zip 等工具。将静态库源码包**单独解压到全新的临时目录**，在 `moonlight-mobile-deps-android/` 下执行。上游脚本会重建各自的 android/ 输出目录，且 OpenSSL 脚本末尾会重置 Git 工作树。下例对无 Git 元数据的归档跳过末尾的 Git 清理，以免影响父仓库。
+
+```sh
+export NDK="$ANDROID_HOME/ndk/29.0.14206865"
+export ANDROID_NDK_ROOT="$NDK"
+mkdir -p build
+bash opus-android.sh
+sed '/^# Clean up in-tree build/,$d' openssl-android.sh | bash
+bash archive-android.sh
+```
+
+上游 Opus 的 `autogen.sh` 会按 SHA-256 自动获取用于编译的模型数据。归档脚本产出 `moonlight-android-deps.zip` 和 `output/`，其中包含分 ABI 的 `libopus.a`、`libcrypto.a` 与头文件。将 `output/opus` 和 `output/openssl` 的内容分别合并至上游 `app/src/main/jni/moonlight-core/` 对应子目录，保留两个子目录中的 Android.mk，再编译 JNI。已核对上游 Git 提交和文件内容，此处未重跑 Linux 或 NDK 构建。

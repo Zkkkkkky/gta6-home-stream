@@ -1,0 +1,25 @@
+# Local runtime, personal attachments and launcher settings
+/runtime/
+/.codex-attachments/
+/launcher.json
+/launcher.json.*.tmp
+*.dpapi
+*.p12
+*.pfx
+*.keystore
+*.jks
+*.key
+*.pem
+.env
+.env.*
+
+# Generated releases. The source/ archives are part of the distribution sources.
+/mobile/*.apk
+/mobile/update.json
+/mobile/*.tmp
+/GTA6-*.zip
+
+__pycache__/
+*.bak
+*.lnk
+*.pyc

@@ -1,0 +1,10 @@
+{
+  "launcherPath": "C:\\Games\\Tequila\\tequila-launcher.exe",
+  "arguments": "--play",
+  "workingDirectory": "",
+  "gameProcess": ".\\tequila.exe",
+  "activation": "invokeButton",
+  "buttonId": "topbar-launch",
+  "buttonNames": ["开始游戏", "Play", "Play game"],
+  "waitSeconds": 90
+}

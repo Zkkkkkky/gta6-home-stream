@@ -1,0 +1,93 @@
+[GitHub repository commits and original downloads, 2026-12-29]
+The archives here use exact Git tree content. GitHub codeload ZIPs can omit
+export-ignore files and normalize line endings. The SHA-256 values below
+identify the original downloads, before tree reconciliation.
+
+moonlight-android-12.2/
+Commit  https://github.com/moonlight-stream/moonlight-android/tree/b48494cb96bff23d8886c4775cc4f39a1075495d
+ZIP     https://codeload.github.com/moonlight-stream/moonlight-android/zip/refs/tags/v12.2
+SHA256  deecec113ec149f13c823022f89807b18495f30b141851d66fe8d3dc9a348d4f
+
+moonlight-android-12.2/app/src/main/jni/moonlight-core/moonlight-common-c/
+Commit  https://github.com/moonlight-stream/moonlight-common-c/tree/874ac9548f1bd6f095ef2b435c42cdde460e7821
+ZIP     https://codeload.github.com/moonlight-stream/moonlight-common-c/zip/874ac9548f1bd6f095ef2b435c42cdde460e7821
+SHA256  6e19484fd51d504a6b5ad530d83e30d23aaac277d2a5b856b8445ae3a72020a7
+
+moonlight-android-12.2/app/src/main/jni/moonlight-core/moonlight-common-c/enet/
+Commit  https://github.com/cgutman/enet/tree/aca87840b57f045a1f7f9299e4b1b9b8e2a5e2f1
+ZIP     https://codeload.github.com/cgutman/enet/zip/aca87840b57f045a1f7f9299e4b1b9b8e2a5e2f1
+SHA256  c84d3ac2678484a4b59488866e8731fa28f768daa5c2e0902e0891f8cd4bcbf1
+
+moonlight-android-12.2/app/src/main/jni/moonlight-core/moonlight-common-c/nanors/
+Commit  https://github.com/sleepybishop/nanors/tree/b1e3c22ca0cdc0bb83e3cd6ed1a2fc77869ed99a
+ZIP     https://codeload.github.com/sleepybishop/nanors/zip/b1e3c22ca0cdc0bb83e3cd6ed1a2fc77869ed99a
+SHA256  d14dc457db6268590d42ebe059a34ef57e35bef2ae8b5e415f8561e3e1fce12d
+
+moonlight-mobile-deps-android/
+Commit  https://github.com/cgutman/moonlight-mobile-deps/tree/419349aa689e8749a9fb91a22dc45531ddd3df45
+ZIP     https://codeload.github.com/cgutman/moonlight-mobile-deps/zip/419349aa689e8749a9fb91a22dc45531ddd3df45
+SHA256  33149b3449831bb6411c2c86caf5a14bf0f316531673954db5828f4d14eb9521
+
+moonlight-mobile-deps-android/opus/
+Commit  https://github.com/xiph/opus/tree/22244de5a79bd1d6d623c32e72bf1954b56235be
+ZIP     https://codeload.github.com/xiph/opus/zip/22244de5a79bd1d6d623c32e72bf1954b56235be
+SHA256  f5b624fdcd9e0e99254f8a3c9cac9f2d2830ba2a2a3c77955ac7acd0d069df5e
+
+moonlight-mobile-deps-android/openssl/
+Commit  https://github.com/openssl/openssl/tree/f089acdf4bc7ba94a79f4bf6eb7362c3e7d14aa9
+ZIP     https://codeload.github.com/openssl/openssl/zip/f089acdf4bc7ba94a79f4bf6eb7362c3e7d14aa9
+SHA256  8d00f2121d3f7f45333afc1c76c3695d8b3aafdbb39911d5f1f831c938fb8b58
+
+[Official Moonlight Android v12.2 non-root release and JNI entries]
+https://github.com/moonlight-stream/moonlight-android/releases/download/v12.2/app-nonRoot-release.apk
+a871f6190365386ef3ac5722a016d4da015ee1555631ec257f6e5dc3f4a45fe0  app-nonRoot-release.apk
+4b909610097d8dd0263d6d23d39f526697c551ec7c819381a1befde35dfb26c6  lib/arm64-v8a/libmoonlight-core.so
+9878ba55463e20dbd373331c81fcb931b8565b328b495a177a65078bca55ba58  lib/armeabi-v7a/libmoonlight-core.so
+beac2928a3b73b7340e8c3cc00f8ade9835a0900d7515d7dd258b3e14df47214  lib/x86/libmoonlight-core.so
+c37d20986ac20c34ba26de1048a567e643ce0a68f20dd6927c302f51c4317bc2  lib/x86_64/libmoonlight-core.so
+
+[Prebuilt static archive SHA-256, original Android tree]
+d593ba8f576db9ff20d058bee7f0f154b4e000b447548533bc8f16eb95290b54  moonlight-android-12.2/app/src/main/jni/moonlight-core/openssl/arm64-v8a/libcrypto.a
+76abf9210207bb74d19c758e898090f5b4c45fdf1c9a9e8613431c7d9455d904  moonlight-android-12.2/app/src/main/jni/moonlight-core/openssl/armeabi-v7a/libcrypto.a
+88699686084a5cf6068be378b86b7e90f9ea646f6aca09b17303d8cdbe933aff  moonlight-android-12.2/app/src/main/jni/moonlight-core/openssl/x86/libcrypto.a
+8502529fe9992e4f67962a5c5d98139ec37cd9ccacac341622500bf399ad52ca  moonlight-android-12.2/app/src/main/jni/moonlight-core/openssl/x86_64/libcrypto.a
+d6c39b9135017ab76a42e364569f18622e6e3df691ac2d1d9d36ee4a02eb2e13  moonlight-android-12.2/app/src/main/jni/moonlight-core/opus/arm64-v8a/libopus.a
+3925fecb62e4a75095d658bcc1c4e309712a330699825b7790880cf21497719e  moonlight-android-12.2/app/src/main/jni/moonlight-core/opus/armeabi-v7a/libopus.a
+ed39b86eee0868d911516c4034e8395af31aaa7bfb8ac7e4415846b59ee28d1f  moonlight-android-12.2/app/src/main/jni/moonlight-core/opus/x86/libopus.a
+7d8214860fdab5a8bf0d15125a2ae7baf80169dc4e6ee1ffa2633bb2e7de7a8b  moonlight-android-12.2/app/src/main/jni/moonlight-core/opus/x86_64/libopus.a
+
+[Opus compile-time model data referenced by upstream autogen.sh]
+https://media.xiph.org/opus/models/opus_data-a5177ec6fb7d15058e99e57029746100121f68e4890b1467d4094aa336b6013e.tar.gz
+SHA256  a5177ec6fb7d15058e99e57029746100121f68e4890b1467d4094aa336b6013e
+
+[JVM inputs, SHA-256 of original JAR/AAR artifacts]
+986b0fb92ec10e0c66b43e036ce0077e6150cfaecd1db9fb92b56672e157afe5  https://repo.maven.apache.org/maven2/org/bouncycastle/bcprov-jdk18on/1.85.2/bcprov-jdk18on-1.85.2.jar
+c9f82b2d4e99c4bbdfccf684e52cc06ea06a0b567bfd0d08f9c5a3f417055996  https://repo.maven.apache.org/maven2/org/bouncycastle/bcpkix-jdk18on/1.85/bcpkix-jdk18on-1.85.jar
+590f55ed5d68529239898a4a5c4f730b6e37f45d1cfa3fbe51f8485abe32c42d  https://repo.maven.apache.org/maven2/org/bouncycastle/bcutil-jdk18on/1.85/bcutil-jdk18on-1.85.jar
+890329dad124e8b739c1d6602a59a53c8a474daddff265c2561e21c498496c81  https://repo.maven.apache.org/maven2/org/jcodec/jcodec/0.2.5/jcodec-0.2.5.jar
+6c7fd12f092e64ca2eae0b8a8023900c0d7ffec57888cf8abc8085c6f42e1dcc  https://repo.maven.apache.org/maven2/com/squareup/okhttp3/okhttp-android/5.5.0/okhttp-android-5.5.0.aar
+6b6eb1623cb1d9e51467312ea62c567da005c2aa5a95347f566a11b8703c0ef1  https://repo.maven.apache.org/maven2/org/jmdns/jmdns/3.6.3/jmdns-3.6.3.jar
+5d6298b93a1905c32cda6478808ac14c2d4a47e91535e53c41f7feeb85d946f4  https://repo.maven.apache.org/maven2/org/slf4j/slf4j-api/2.0.7/slf4j-api-2.0.7.jar
+f53ddeedfa584db60d66e11ba675d322813b60706f9b213976bf95994fcb7384  https://jitpack.io/com/github/cgutman/ShieldControllerExtensions/1.0.1/ShieldControllerExtensions-1.0.1.aar
+b97b640557a650d15411f2be29aef558c4e422a83653cb18ba494311dbed18be  https://repo.maven.apache.org/maven2/com/squareup/okio/okio-jvm/3.18.1/okio-jvm-3.18.1.jar
+ddd072ddbb553178e205517ce777b2f05aa9e412982d9ecb4eedc74f1212f697  https://dl.google.com/dl/android/maven2/androidx/annotation/annotation-jvm/1.10.0/annotation-jvm-1.10.0.jar
+f51d361d17b30b09cfb9e2aebf301d113f99437cbf462a066092795fb60eddd2  https://dl.google.com/dl/android/maven2/androidx/startup/startup-runtime/1.2.0/startup-runtime-1.2.0.aar
+263bdc679e1f62012db7b091796279b6d71cf36f4797a98ff1ace05835f201c8  https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/kotlin-stdlib/2.1.21/kotlin-stdlib-2.1.21.jar
+ace2a10dc8e2d5fd34925ecac03e4988b2c0f851650c94b8cef49ba1bd111478  https://repo.maven.apache.org/maven2/org/jetbrains/annotations/13.0/annotations-13.0.jar
+07b8b6139665b884a162eccf97891ca50f7f56831233bf25168ae04f7b568612  https://dl.google.com/dl/android/maven2/androidx/tracing/tracing/1.0.0/tracing-1.0.0.aar
+
+[JVM published source archives]
+b37ac84b1d5435ab7b8d166c16ab9f75e09f68f8ec50479bae433939b241b03f  https://repo.maven.apache.org/maven2/org/bouncycastle/bcprov-jdk18on/1.85.2/bcprov-jdk18on-1.85.2-sources.jar
+e5331f467331aba29bda6ddfb0df0da6d568928e29c2b0f20ea2fe123d802d20  https://repo.maven.apache.org/maven2/org/bouncycastle/bcpkix-jdk18on/1.85/bcpkix-jdk18on-1.85-sources.jar
+b470a692878f92abf00b9c3af9147a45453250a80930df8f23f1d092c55e2d5e  https://repo.maven.apache.org/maven2/org/bouncycastle/bcutil-jdk18on/1.85/bcutil-jdk18on-1.85-sources.jar
+9945efa92e16b3fbe8eb8bf37f00be53fa0adb52d09ac978a0744ca2ef3697db  https://repo.maven.apache.org/maven2/org/jcodec/jcodec/0.2.5/jcodec-0.2.5-sources.jar
+a6f0fb39a3af37cc6ef02126466fd03c59437d75e2b175598d9b733c1e31afbf  https://repo.maven.apache.org/maven2/com/squareup/okhttp3/okhttp-android/5.5.0/okhttp-android-5.5.0-sources.jar
+cad6d4c88381bcc2a70da44b8d2818b0e300e7d56ceb5263df7cee96e1a08cfb  https://repo.maven.apache.org/maven2/org/jmdns/jmdns/3.6.3/jmdns-3.6.3-sources.jar
+2d6c1e7bc70fdbce8e5c6ffaaaa6673ec1a05e1cf5b9d7ae3285bf19cc81a8f1  https://repo.maven.apache.org/maven2/org/slf4j/slf4j-api/2.0.7/slf4j-api-2.0.7-sources.jar
+0de9ff2fb8824bf6cdd4f0ebddd69ce30e8d44d497c0ccc9b035419fa92111ac  https://jitpack.io/com/github/cgutman/ShieldControllerExtensions/1.0.1/ShieldControllerExtensions-1.0.1-sources.jar
+967a2e30e8504e48c2de60acfc96d091d2fd44671def26875896a37a1624a0f4  https://repo.maven.apache.org/maven2/com/squareup/okio/okio-jvm/3.18.1/okio-jvm-3.18.1-sources.jar
+4f093265c2f99d314a5e161d748100588c49663b098a8a031aa173315c530ef7  https://dl.google.com/dl/android/maven2/androidx/annotation/annotation-jvm/1.10.0/annotation-jvm-1.10.0-sources.jar
+4b0fbeeb2255823f16a70315c64159d41ed6a752d823ff68e0132fd749c36f82  https://dl.google.com/dl/android/maven2/androidx/startup/startup-runtime/1.2.0/startup-runtime-1.2.0-sources.jar
+c05e6ead31a9bc17a6fbd5029c4824307992a012546aafb3800f27d1c7ee42be  https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/kotlin-stdlib/2.1.21/kotlin-stdlib-2.1.21-sources.jar
+42a5e144b8e81d50d6913d1007b695e62e614705268d8cf9f13dbdc478c2c68e  https://repo.maven.apache.org/maven2/org/jetbrains/annotations/13.0/annotations-13.0-sources.jar
+a593c115d145df9cb9ae2226960da1d53ff8590eff1c285e7c9de2b6727d3c21  https://dl.google.com/dl/android/maven2/androidx/tracing/tracing/1.0.0/tracing-1.0.0-sources.jar
