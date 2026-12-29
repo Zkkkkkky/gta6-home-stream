@@ -1,4 +1,4 @@
-"""GTA6 Home 2.1. Apply only to a staged Moonlight Android v12.2 source tree."""
+"""GTA6 Home. Apply only to a staged Moonlight Android v12.2 source tree."""
 import sys
 from pathlib import Path
 
@@ -15,7 +15,7 @@ def modify(file, changes, expected_count=1):
         if code.count(before) != expected_count:
             raise ValueError(f"Unexpected upstream source in {file}: {before[:60]}")
         code = code.replace(before, after)
-    path.write_text("// Modified for GTA6 Home 2.1 (2026-12-29)\n" + code, encoding="utf-8")
+    path.write_text("// Modified for GTA6 Home (2026-12-29)\n" + code, encoding="utf-8")
 
 
 modify("nvstream/http/NvHTTP.java", [
@@ -30,6 +30,16 @@ modify("nvstream/http/NvHTTP.java", [
     public static final int HOME_PIN_WAIT_MS = 240_000;
     private volatile boolean homeCanceled;
     private volatile okhttp3.Call pairingCall;
+    private android.content.Context homeContext;
+
+    public NvHTTP withHomeContext(android.content.Context context) {
+        homeContext = context.getApplicationContext();
+        return this;
+    }
+
+    private boolean isRemoteHost() {
+        return com.limelight.HomeStream.isRemoteAddress(baseUrlHttp.host());
+    }
 
     public void cancelHomeCalls() {
         homeCanceled = true;
@@ -38,6 +48,30 @@ modify("nvstream/http/NvHTTP.java", [
         httpClientLongConnectTimeout.dispatcher().cancelAll();
     }
     """),
+    # Upstream permits CA-issued certificates and plaintext discovery after a 401.
+    # Only the LAN pairing path may use those fallbacks.
+    ("public void checkServerTrusted(X509Certificate[] certs, String authType) throws CertificateException {",
+     """public void checkServerTrusted(X509Certificate[] certs, String authType) throws CertificateException {
+                if (isRemoteHost()) {
+                    if (serverCert == null || certs == null || certs.length != 1 || !serverCert.equals(certs[0]))
+                        throw new CertificateException("Remote host certificate mismatch");
+                    return;
+                }"""),
+    ("return HttpsURLConnection.getDefaultHostnameVerifier().verify(hostname, session);",
+     "return !isRemoteHost() && HttpsURLConnection.getDefaultHostnameVerifier().verify(hostname, session);"),
+    ("if (e.getErrorCode() == 401) {", "if (!isRemoteHost() && e.getErrorCode() == 401) {"),
+    ("HttpUrl completeUrl = getCompleteUrl(baseUrl, path, query);",
+     """if (isRemoteHost()) {
+            if (serverCert == null || !baseUrl.isHttps() || baseUrl.port() != DEFAULT_HTTPS_PORT
+                    || !baseUrl.host().equals(baseUrlHttp.host())
+                    || !("serverinfo".equals(path) || "applist".equals(path)
+                         || "launch".equals(path) || "resume".equals(path))) {
+                throw new IOException("异地连接仅允许已配对电脑的加密串流。");
+            }
+            android.net.Network vpn = com.limelight.RemoteNetwork.requireRoute(homeContext, baseUrl.host());
+            client = client.newBuilder().socketFactory(vpn.getSocketFactory()).build();
+        }
+        HttpUrl completeUrl = getCompleteUrl(baseUrl, path, query);"""),
     ("Response response = performAndroidTlsHack(client).newCall(request).execute();",
      """boolean pairing = "pair".equals(path);
         // Each pairing GET changes the handshake state. Never retry it as a normal GET.
@@ -67,6 +101,30 @@ modify("nvstream/http/PairingManager.java", [
     ("            http.unpair();\n", ""),
 ], expected_count=7)
 modify("nvstream/NvConnection.java", [
+    ("new NvHTTP(context.serverAddress, context.httpsPort, uniqueId, context.serverCert, cryptoProvider);",
+     "new NvHTTP(context.serverAddress, context.httpsPort, uniqueId, context.serverCert, cryptoProvider).withHomeContext(appContext);"),
+    ("ComputerDetails details = h.getComputerDetails(serverInfo);",
+     """ComputerDetails details = h.getComputerDetails(serverInfo);
+        if (com.limelight.HomeStream.isRemoteAddress(context.serverAddress.address)
+                && !com.limelight.HomeStream.isTrustedRemoteHost(appContext, details, context.serverCert)) {
+            throw new IOException("无法确认已配对的家中电脑，已停止异地连接。");
+        }"""),
+    # Native code consumes sessionUrl0 for the port and the encrypted RTSP flag.
+    # Verify both, and re-check UDP routing after any wait for the previous stream.
+    ("MoonBridge.setupBridge(videoDecoderRenderer, audioRenderer, connectionListener);",
+     """if (com.limelight.HomeStream.isRemoteAddress(context.serverAddress.address)) {
+                        try {
+                            if (!("rtspenc://" + context.serverAddress.address + ":48010").equals(context.rtspSessionUrl))
+                                throw new IOException("电脑未提供预期的加密串流地址。");
+                            com.limelight.RemoteNetwork.requireRoute(appContext, context.serverAddress.address);
+                        } catch (IOException e) {
+                            connectionAllowed.release();
+                            context.connListener.displayMessage(e.getMessage());
+                            context.connListener.stageFailed(appName, 0, 0);
+                            return;
+                        }
+                    }
+                    MoonBridge.setupBridge(videoDecoderRenderer, audioRenderer, connectionListener);"""),
     ("return quitAndLaunch(h, context);", """context.connListener.displayMessage("电脑正在串流其他应用，请先在电脑端确认。");
                     return false;"""),
 ])
@@ -74,6 +132,25 @@ game = (java / "Game.java").read_text(encoding="utf-8")
 start = game.index("        // Report this shortcut being used")
 end = game.index("\n    }", start)
 changes = [(game[start:end], "        // This client has a single local launcher. No dynamic shortcuts.")]
+# readPreferences creates a fresh object for each Game. Apply caps before display,
+# decoder and refresh-rate selection. Never persist this session's quality settings.
+changes.extend([
+    ("prefConfig = PreferenceConfiguration.readPreferences(this);",
+     """prefConfig = PreferenceConfiguration.readPreferences(this);
+        final boolean remoteStream = HomeStream.isRemoteAddress(getIntent().getStringExtra(EXTRA_HOST));
+        if (remoteStream && getIntent().getBooleanExtra("remoteDataSaver", false)) {
+            if (prefConfig.width > 1280 || prefConfig.height > 720) {
+                double scale = Math.min(1280.0 / prefConfig.width, 720.0 / prefConfig.height);
+                prefConfig.width = (int)(prefConfig.width * scale) & ~1;
+                prefConfig.height = (int)(prefConfig.height * scale) & ~1;
+            }
+            prefConfig.fps = Math.min(prefConfig.fps, 60);
+            prefConfig.bitrate = Math.min(prefConfig.bitrate, 8000);
+        }"""),
+    (".setMaxPacketSize(1392)", ".setMaxPacketSize(remoteStream ? 1024 : 1392)"),
+    (".setRemoteConfiguration(StreamConfiguration.STREAM_CFG_AUTO) // NvConnection will perform LAN and VPN detection",
+     ".setRemoteConfiguration(remoteStream ? StreamConfiguration.STREAM_CFG_REMOTE : StreamConfiguration.STREAM_CFG_AUTO)"),
+])
 # A user switching apps can resume the game from Recents. Back still returns to settings.
 changes.append(("    public void onUserLeaveHint() {", """    protected void onResume() {
         super.onResume();
@@ -102,8 +179,11 @@ for space in ("", " "):
 modify("Game.java", changes)
 modify("utils/Dialog.java", [
     ("HelpLauncher.launchTroubleshooting(activity);",
-     'android.widget.Toast.makeText(activity.getApplicationContext(), '
-     '"请检查家庭 Wi-Fi 和电脑上的 GTA6 家庭串流服务，然后重试。", android.widget.Toast.LENGTH_LONG).show();'),
+     """boolean remote = activity instanceof com.limelight.Game && com.limelight.HomeStream.isRemoteAddress(
+                        activity.getIntent().getStringExtra(com.limelight.Game.EXTRA_HOST));
+                android.widget.Toast.makeText(activity.getApplicationContext(), remote
+                        ? "请检查两端的 Tailscale 连接和电脑端异地串流授权，然后重试。"
+                        : "请检查家庭 Wi-Fi 和电脑上的 GTA6 家庭串流服务，然后重试。", android.widget.Toast.LENGTH_LONG).show();"""),
 ])
 modify("preferences/StreamSettings.java", [
     ("new Intent(this, PcView.class)", "new Intent(this, cn.home.streamgateway.MainActivity.class)"),

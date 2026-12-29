@@ -44,6 +44,12 @@ pwsh -NoProfile -File .\android\build.ps1 -Tools "C:\AndroidTools" -StageOnly
 2. 在项目根目录运行 `pwsh -NoProfile -File .\android\build.ps1`。有自定义工具路径时加上 `-Tools`。构建脚本校验 APK，调用 `android/SignRelease.java` 用同一私钥签署更新信息，再将 `mobile/GTA6-Home.apk` 和 `mobile/update.json` 发布到本机。仅测试时使用 `-StageOnly`。额外的 `-TestBaseline` 用于在模拟器暂存版本号 4 的升级起点。
 3. 在已配置的家庭电脑上打开串流面板，保持串流服务在线。更新服务在家庭网地址的 TCP 48152 端口读取这两个文件，发布新包后无须重启串流。首次安装只需把 APK 交给手机。手机端校验版本信息签名、APK 大小、SHA-256、应用 ID、版本和签名证书，用户确认后由 Android 安装。
 
+### 2.3 异地连接
+
+构建时可选传入 `-RemoteHost` 和主机的 Tailscale IPv4 地址，供首次选择异地串流时预填。省略时由用户在手机输入。预填值会进入该次构建的 APK，请仅分发给自己的设备。2.3 的版本号为 6。
+
+异地模式要求手机已在家庭网完成配对。应用检查 VPN 路由、已配对证书与主机标识，只通过已认证的 HTTPS 发起游戏，随后要求加密 RTSP。控制请求不允许退回明文配对。手机首页的省流选项仅限制当前异地会话，回家后仍使用原有设置。
+
 ## 原始 Android 工程与 JNI
 
 解压 `moonlight-android-12.2-full.zip` 后进入 `moonlight-android-12.2/`。也可从 [v12.2 标签](https://github.com/moonlight-stream/moonlight-android/tree/v12.2) 克隆并执行 `git submodule update --init --recursive`。解压版已含子模块，无需这条 Git 命令。

@@ -31,6 +31,7 @@ import android.widget.Switch;
 import android.widget.TextView;
 
 import com.limelight.HomeRenderer;
+import com.limelight.BuildConfig;
 import com.limelight.HomeStream;
 import com.limelight.R;
 import com.limelight.preferences.StreamSettings;
@@ -56,7 +57,9 @@ public final class MainActivity extends Activity implements HomeStream.Listener 
     private long reconnectAfter;
     private AlertDialog cancelPrompt;
     private Button connect, edit, settings, updateButton;
-    private TextView message, code, caption, profile;
+    private Button localMode, remoteMode;
+    private Switch saver;
+    private TextView message, code, caption, profile, headingLabel;
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
@@ -112,7 +115,11 @@ public final class MainActivity extends Activity implements HomeStream.Listener 
                 }).setNegativeButton("取消", null).show();
     }
 
-    private String address() { return options.getString("address", DEFAULT_ADDRESS); }
+    private boolean remote() { return options.getBoolean("useRemote", false); }
+    private String remoteAddress() { return options.getString("remoteAddress", BuildConfig.REMOTE_HOST); }
+    private String address() {
+        return remote() ? remoteAddress() : options.getString("address", DEFAULT_ADDRESS);
+    }
     private boolean automatic() { return options.getBoolean("auto", true); }
 
     @Override public void onConfigurationChanged(Configuration config) {
@@ -144,13 +151,16 @@ public final class MainActivity extends Activity implements HomeStream.Listener 
         if (!foreground || updates.active()) return;
         if (checkPending && !busy) {
             checkPending = false;
-            updates.check(address(), true);
-            return;
+            if (!remote()) {
+                updates.check(address(), true);
+                return;
+            }
         }
         if (!autoPending || busy) return;
         autoPending = false;
         busy = true;
-        status = retrying ? "连接暂时中断，即将重试…" : "正在连接家中电脑…";
+        status = retrying ? "连接暂时中断，即将重试…" :
+                remote() ? "正在通过 Tailscale 连接…" : "正在连接家中电脑…";
         refresh();
         handler.postDelayed(start, retrying ? 12000 : 400);
     }
@@ -258,6 +268,7 @@ public final class MainActivity extends Activity implements HomeStream.Listener 
             return;
         }
         stream.putExtra("homeRetry", !retrying);
+        stream.putExtra("remoteDataSaver", remote() && options.getBoolean("remoteSaver", true));
         startActivityForResult(stream, PLAY);
     }
 
@@ -273,23 +284,35 @@ public final class MainActivity extends Activity implements HomeStream.Listener 
 
     private void refresh() {
         boolean paired = home.hasPairing();
-        String text = status != null ? status : paired
+        boolean away = remote();
+        headingLabel.setText(away ? "异地串流" : "家庭串流");
+        localMode.setSelected(!away);
+        remoteMode.setSelected(away);
+        localMode.setTextColor(away ? SOFT : 0xff0d2431);
+        remoteMode.setTextColor(away ? 0xff0d2431 : SOFT);
+        localMode.setBackground(shape(away ? 0xff2c395c : MINT, 12));
+        remoteMode.setBackground(shape(away ? MINT : 0xff2c395c, 12));
+        saver.setVisibility(away ? View.VISIBLE : View.GONE);
+        String text = status != null ? status : away
+                ? "打开两端的 Tailscale，确认电脑已允许这台手机。使用移动网络会消耗流量。"
+                : paired
                 ? "点下方按钮，启动游戏或继续上次的进度。"
                 : "手机连接家中 Wi-Fi 后，点下方按钮获取配对码。";
         message.setText(text);
-        caption.setText(pin != null ? "电脑配对码" : busy ? "正在连接" : paired ? "已配对" : "首次连接");
+        caption.setText(pin != null ? "电脑配对码" : busy ? "正在连接" : away ? "异地电脑" : paired ? "已配对" : "首次连接");
         code.setVisibility(pin == null ? View.GONE : View.VISIBLE);
         code.setText(pin == null ? "" : pin);
         if (pin != null) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        edit.setText(address() + "    ›");
+        edit.setText((address().isEmpty() ? "设置地址" : address()) + "    ›");
         updateButton.setEnabled(!busy);
         updateButton.setAlpha(busy ? 0.55f : 1f);
         connect.setText(pin != null ? "取消配对" : busy ? "取消连接" : paired ? "开始或继续游戏" : "连接电脑");
         SharedPreferences p = PreferenceManager.getDefaultSharedPreferences(this);
         String res = p.getString("list_resolution", "1280x720");
-        profile.setText(res.substring(res.lastIndexOf('x') + 1) + "p   /   " +
-                p.getString("list_fps", "60") + " 帧   /   " +
+        String quality = away && saver.isChecked() ? "最高 720p / 60 帧" :
+                res.substring(res.lastIndexOf('x') + 1) + "p   /   " + p.getString("list_fps", "60") + " 帧";
+        profile.setText(quality + "   /   " +
                 (p.getBoolean(OVERLAY, true) ? "屏幕按键" : "外接手柄") + "  ›");
     }
 
@@ -322,12 +345,25 @@ public final class MainActivity extends Activity implements HomeStream.Listener 
         iconBox.leftMargin = -dp(18);
         heading.addView(icon, iconBox);
         LinearLayout title = stack();
-        title.addView(label("家庭串流", 14, MINT));
+        headingLabel = label("", 14, MINT);
+        title.addView(headingLabel);
         TextView game = label("GTA6", 34, WHITE);
         game.setTypeface(Typeface.DEFAULT_BOLD);
         title.addView(game);
         heading.addView(title);
         top.addView(heading);
+        LinearLayout modes = new LinearLayout(this);
+        localMode = button("家中 Wi-Fi", false);
+        remoteMode = button("异地 · Tailscale", false);
+        localMode.setTextSize(14);
+        remoteMode.setTextSize(14);
+        localMode.setOnClickListener(v -> selectMode(false));
+        remoteMode.setOnClickListener(v -> selectMode(true));
+        modes.addView(localMode, new LinearLayout.LayoutParams(0, WRAP, 1f));
+        LinearLayout.LayoutParams modeSize = new LinearLayout.LayoutParams(0, WRAP, 1f);
+        modeSize.leftMargin = dp(8);
+        modes.addView(remoteMode, modeSize);
+        add(top, modes, 5);
         LinearLayout info = stack();
         info.setBackground(shape(0xff1b2541, 20));
         info.setPadding(dp(18), dp(16), dp(18), dp(12));
@@ -340,7 +376,7 @@ public final class MainActivity extends Activity implements HomeStream.Listener 
         edit.setMinWidth(0);
         edit.setMinHeight(dp(44));
         edit.setBackgroundColor(0);
-        edit.setOnClickListener(v -> showAddress());
+        edit.setOnClickListener(v -> showAddress(remote()));
         row.addView(edit);
         info.addView(row);
         code = label("", 46, WHITE);
@@ -365,6 +401,17 @@ public final class MainActivity extends Activity implements HomeStream.Listener 
         profile.setMinHeight(dp(44));
         profile.setOnClickListener(v -> chooseControls());
         add(controls, profile, 2);
+        saver = new Switch(this);
+        saver.setText("异地省流量   ·   最高 8 Mbps");
+        saver.setTextSize(15);
+        saver.setTextColor(WHITE);
+        saver.setMinHeight(dp(46));
+        saver.setChecked(options.getBoolean("remoteSaver", true));
+        saver.setOnCheckedChangeListener((v, enabled) -> {
+            options.edit().putBoolean("remoteSaver", enabled).apply();
+            refresh();
+        });
+        add(controls, saver, 0);
         Switch auto = new Switch(this);
         auto.setText("打开时自动连接");
         auto.setTextColor(WHITE);
@@ -394,6 +441,12 @@ public final class MainActivity extends Activity implements HomeStream.Listener 
         updateButton.setOnClickListener(v -> {
             if (busy) return;
             autoPending = false;
+            if (remote()) {
+                new AlertDialog.Builder(this).setTitle("更新服务仅在家中可用")
+                        .setMessage("回家连上 Wi-Fi 后，切换到「家中 Wi-Fi」再检查更新。")
+                        .setPositiveButton("知道了", null).show();
+                return;
+            }
             updates.check(address(), false);
         });
         links.addView(updateButton, new LinearLayout.LayoutParams(0, WRAP, 1f));
@@ -409,17 +462,41 @@ public final class MainActivity extends Activity implements HomeStream.Listener 
         refresh();
     }
 
-    private void showAddress() {
+    private void selectMode(boolean away) {
+        if (away == remote()) return;
+        if (pin != null) {
+            new AlertDialog.Builder(this).setTitle("请先完成家中配对")
+                    .setMessage("配对完成后就能使用异地串流。需要停止配对时请点「取消配对」。")
+                    .setPositiveButton("知道了", null).show();
+            return;
+        }
+        cancel();
+        if (away && !home.hasPairing()) {
+            new AlertDialog.Builder(this).setTitle("请先在家中配对")
+                    .setMessage("连上家中 Wi-Fi 完成一次配对，之后可以通过 Tailscale 在外面继续玩。")
+                    .setPositiveButton("知道了", null).show();
+        } else if (away && !options.contains("remoteAddress")) {
+            showAddress(true);
+        } else {
+            options.edit().putBoolean("useRemote", away).apply();
+            refresh();
+        }
+    }
+
+    private void showAddress(boolean away) {
         cancel();
         EditText field = new EditText(this);
         field.setSingleLine();
         field.setInputType(InputType.TYPE_CLASS_PHONE);
-        field.setText(address());
+        field.setText(away ? remoteAddress() : options.getString("address", DEFAULT_ADDRESS));
+        if (away) field.setHint("100.x.x.x");
         field.setSelectAllOnFocus(true);
         AlertDialog.Builder builder = new AlertDialog.Builder(this)
-                .setTitle("电脑地址").setMessage("请填写电脑端「GTA6 家庭串流」显示的局域网地址。")
+                .setTitle(away ? "异地电脑地址" : "家中电脑地址")
+                .setMessage(away ? "请打开 Tailscale，核对电脑面板「异地串流」里的电脑地址。使用移动网络会消耗流量。"
+                        : "请填写电脑端「GTA6 家庭串流」显示的局域网地址。")
                 .setView(field).setPositiveButton("连接", null).setNegativeButton("取消", null);
-        if (home.hasPairing()) builder.setNeutralButton("删除配对", (dialog, which) ->
+        if (!away && home.hasPairing()) builder.setNeutralButton("删除配对", (dialog, which) ->
             new AlertDialog.Builder(this).setTitle("删除本机配对？")
                 .setMessage("下次连接需要重新输入配对码。请同时在电脑端移除这部手机的授权。")
                 .setNegativeButton("取消", null).setPositiveButton("删除", (d,w) -> {
@@ -429,11 +506,12 @@ public final class MainActivity extends Activity implements HomeStream.Listener 
         AlertDialog dialog = builder.show();
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
             String ip = field.getText().toString().trim();
-            if (!HomeStream.isHomeAddress(ip)) {
-                field.setError("只支持家庭网段 192.168.1.1 至 192.168.1.254");
+            if (away ? !HomeStream.isRemoteAddress(ip) : !HomeStream.isHomeAddress(ip)) {
+                field.setError(away ? "请输入电脑的 Tailscale IPv4 地址" : "只支持家庭网段 192.168.1.1 至 192.168.1.254");
                 return;
             }
-            options.edit().putString("address", ip).apply();
+            options.edit().putString(away ? "remoteAddress" : "address", ip)
+                    .putBoolean("useRemote", away).apply();
             dialog.dismiss();
             begin();
         });

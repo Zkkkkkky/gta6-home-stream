@@ -28,11 +28,14 @@ import java.security.cert.X509Certificate;
 
 import javax.net.ssl.SSLException;
 
-/** One LAN host and one app. The caller owns the visible Activity and launches the ready intent. */
+/** Pair on the home LAN only. A Tailscale address may reach that same trusted host. */
 public final class HomeStream {
     private static final String HOST = "GTA6 Home";
     private static final String GAME = "GTA6";
     private static final int TLS_PORT = 47984;
+    private static final String TRUST = "home_stream_host";
+    private static final String REMOTE_PAIR = "请先在家庭 Wi-Fi 下与这台电脑配对，再使用异地串流。";
+    private static final String REMOTE_MISMATCH = "无法确认这是已配对的家中电脑。请核对 Tailscale 地址和电脑端授权。";
     private static final String PENDING = "电脑还有一条配对请求。请等电脑端旧请求消失后，再连接获取新码。";
     private final Context context;
     private final SharedPreferences trust;
@@ -50,12 +53,32 @@ public final class HomeStream {
     public HomeStream(Activity parent, Listener listener) {
         this.context = parent.getApplicationContext();
         this.listener = listener;
-        this.trust = context.getSharedPreferences("home_stream_host", Context.MODE_PRIVATE);
+        this.trust = context.getSharedPreferences(TRUST, Context.MODE_PRIVATE);
     }
 
     public static boolean isHomeAddress(String address) {
         return address != null && address.matches("192[.]168[.]1[.][1-9][0-9]{0,2}")
                 && Integer.parseInt(address.substring(address.lastIndexOf('.') + 1)) <= 254;
+    }
+
+    public static boolean isRemoteAddress(String address) {
+        // Canonical IPv4 only. No hostnames, abbreviated forms, ports or octal octets.
+        if (address == null || !address.matches("100[.](?:6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])"
+                + "(?:[.](?:0|[1-9][0-9]?|1[0-9]{2}|2[0-4][0-9]|25[0-5])){2}")) return false;
+        // https://tailscale.com/docs/reference/reserved-ip-addresses
+        return !address.startsWith("100.100.0.") && !address.startsWith("100.100.100.")
+                && !address.startsWith("100.115.92.") && !address.startsWith("100.115.93.")
+                && !address.equals("100.101.102.103")
+                && !address.equals("100.64.0.0") && !address.equals("100.127.255.255");
+    }
+
+    // The Game activity makes its own serverinfo request before launch/resume. Validate
+    // that response against current pairing state, even if Android restored an old intent.
+    public static boolean isTrustedRemoteHost(Context context, ComputerDetails host, X509Certificate cert) {
+        SharedPreferences saved = context.getSharedPreferences(TRUST, Context.MODE_PRIVATE);
+        return HOST.equals(host.name) && host.httpsPort == TLS_PORT && host.pairState == PairState.PAIRED
+                && host.uuid != null && !host.uuid.isEmpty() && host.uuid.equals(saved.getString("uuid", null))
+                && cert != null && cert.equals(savedCertificate(saved));
     }
 
     public boolean hasPairing() {
@@ -86,8 +109,8 @@ public final class HomeStream {
         trust.edit().clear().apply();
     }
 
-    private X509Certificate savedCertificate() {
-        if (!hasPairing()) return null;
+    private static X509Certificate savedCertificate(SharedPreferences trust) {
+        if (!trust.contains("cert") || !trust.contains("uuid")) return null;
         try {
             byte[] encoded = Base64.decode(trust.getString("cert", ""), Base64.NO_WRAP);
             return (X509Certificate) CertificateFactory.getInstance("X.509")
@@ -103,6 +126,7 @@ public final class HomeStream {
 
     private final class Attempt extends Thread {
         private final String ip;
+        private final boolean remote;
         private volatile NvHTTP http;
         private LimelightCryptoProvider crypto;
         private ComputerDetails.AddressTuple address;
@@ -111,6 +135,7 @@ public final class HomeStream {
         Attempt(String ip) {
             super("HomeStream");
             this.ip = ip;
+            this.remote = isRemoteAddress(ip);
         }
 
         private void check() throws InterruptedException {
@@ -131,8 +156,14 @@ public final class HomeStream {
 
         @Override public void run() {
             try {
-                if (!isHomeAddress(ip)) throw new Problem("请输入家中电脑的地址，范围为 192.168.1.1 至 192.168.1.254。");
-                status("正在连接家中电脑…");
+                if (!remote && !isHomeAddress(ip)) throw new Problem("请输入家中电脑的局域网或 Tailscale IPv4 地址。");
+                if (remote) {
+                    if (savedCertificate(trust) == null || trust.getString("uuid", "").isEmpty())
+                        throw new Problem(REMOTE_PAIR);
+                    status("正在检查 Tailscale 连接…");
+                    RemoteNetwork.requireRoute(context, ip);
+                }
+                status(remote ? "正在通过 Tailscale 连接家中电脑…" : "正在连接家中电脑…");
                 address = new ComputerDetails.AddressTuple(ip, NvHTTP.DEFAULT_HTTP_PORT);
                 crypto = PlatformBinding.getCryptoProvider(context);
                 id = new IdentityManager(context).getUniqueId();
@@ -144,14 +175,20 @@ public final class HomeStream {
                 // Cancellation is silent.
             } catch (Problem problem) {
                 error(problem.getMessage());
+            } catch (RemoteNetwork.Unavailable e) {
+                error(e.getMessage());
             } catch (HostHttpResponseException e) {
-                error("电脑未完成请求（" + e.getErrorCode() + "）。请查看电脑端的串流状态。");
+                int code = e.getErrorCode();
+                error(remote && (code == 401 || code == 403) ? REMOTE_MISMATCH
+                        : "电脑未完成请求（" + code + "）。请查看电脑端的串流状态。");
             } catch (SSLException e) {
-                error("无法验证主机身份。请核对电脑地址，再重新配对。");
+                error(remote ? REMOTE_MISMATCH : "无法验证主机身份。请核对电脑地址，再重新配对。");
             } catch (SocketTimeoutException e) {
-                error("主机响应超时，请检查电脑端服务后重试。");
+                error(remote ? "异地连接超时。请检查两端的 Tailscale 和电脑端异地串流授权。"
+                        : "主机响应超时，请检查电脑端服务后重试。");
             } catch (IOException e) {
-                error("连接未完成，请检查家庭 Wi-Fi、电脑地址和串流服务后重试。");
+                error(remote ? "异地连接未完成。请检查两端的 Tailscale、电脑地址和异地串流授权。"
+                        : "连接未完成，请检查家庭 Wi-Fi、电脑地址和串流服务后重试。");
             } catch (Exception e) {
                 error("无法读取主机信息，请确认电脑端家庭串流服务已开启。");
             }
@@ -204,7 +241,13 @@ public final class HomeStream {
         }
 
         private Intent prepare() throws Exception {
-            X509Certificate cert = savedCertificate();
+            X509Certificate cert = savedCertificate(trust);
+            if (remote) {
+                String uuid = trust.getString("uuid", "");
+                if (cert == null || uuid.isEmpty()) throw new Problem(REMOTE_PAIR);
+                // Never enter LAN re-pairing on a remote 401, TLS failure or identity mismatch.
+                return authenticatedGame(cert, uuid, false);
+            }
             if (cert != null) {
                 try {
                     return authenticatedGame(cert, trust.getString("uuid", ""), false);
@@ -242,13 +285,13 @@ public final class HomeStream {
         private String readInfo() throws Exception {
             check();
             try {
-                return http.getServerInfo(false);
-            } catch (HostHttpResponseException | SSLException e) {
+                return http.getServerInfo(remote);
+            } catch (HostHttpResponseException | SSLException | RemoteNetwork.Unavailable e) {
                 throw e;
             } catch (IOException transientFailure) {
                 Thread.sleep(450);
                 check();
-                return http.getServerInfo(false);
+                return http.getServerInfo(remote);
             }
         }
 
@@ -263,13 +306,14 @@ public final class HomeStream {
 
         private Intent authenticatedGame(X509Certificate cert, String uuid, boolean justPaired) throws Exception {
             check();
-            http = new NvHTTP(address, TLS_PORT, id, cert, crypto);
+            http = new NvHTTP(address, TLS_PORT, id, cert, crypto).withHomeContext(context);
             ComputerDetails host = checkHost(readInfo());
             for (int i = 0; i < 2 && justPaired && host.pairState != PairState.PAIRED; i++) {
                 Thread.sleep(i == 0 ? 450 : 1000);
                 host = checkHost(readInfo());
             }
             if (host.pairState != PairState.PAIRED || !uuid.equals(host.uuid)) {
+                if (remote) throw new Problem(REMOTE_MISMATCH);
                 if (justPaired) throw new Problem("电脑尚未确认授权，请稍后重试。");
                 throw new HostHttpResponseException(401, "Pairing required");
             }

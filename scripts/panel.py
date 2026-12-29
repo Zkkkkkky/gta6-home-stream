@@ -14,6 +14,7 @@ from tkinter import messagebox, ttk
 import host
 from launcher_dialog import edit_launcher
 from pairing_watch import PairingWatch
+from remote_dialog import edit_remote
 
 PROFILE = host.ROOT / "launcher.json"
 FONT = "Microsoft YaHei UI"
@@ -110,6 +111,7 @@ class Panel:
         row.pack(fill="x", pady=(14, 0))
         self.devices = ttk.Button(row, text="已配对设备", command=self.manage)
         self.devices.pack(side="left", ipady=2)
+        ttk.Button(row, text="异地串流", command=lambda: edit_remote(self.root)).pack(side="left", padx=(8, 0), ipady=2)
         ttk.Button(row, text="查看说明", command=lambda: os.startfile(host.ROOT / "使用说明.txt")).pack(side="left", padx=8, ipady=2)
         self.action = ttk.Button(row, text="重新连接", command=self.restart)
         self.action.pack(side="right", ipady=2)

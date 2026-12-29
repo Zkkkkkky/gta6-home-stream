@@ -1,6 +1,7 @@
 """Prepare a single, unaligned APK from Java sources and official Moonlight JNI libs."""
 
 import hashlib
+import ipaddress
 from pathlib import Path
 import shutil
 import subprocess
@@ -63,7 +64,7 @@ def inputs():
     return platform, d8, native, src
 
 
-def prepare_sources(stage, source_zip):
+def prepare_sources(stage, source_zip, remote_host=''):
     # Copy only the two inputs from the verified upstream archive, without
     # touching the shared source tree or allowing any stale classes into D8.
     prefix = 'moonlight-android-12.2/app/src/main/'
@@ -90,6 +91,7 @@ def prepare_sources(stage, source_zip):
     shutil.copytree('android/src', java, dirs_exist_ok=True)
     (java / 'com/limelight/BuildConfig.java').write_text(
         'package com.limelight; public final class BuildConfig {'
+        f'public static final String REMOTE_HOST = "{remote_host}";'
         f'public static final String APPLICATION_ID = "{ID}";'
         'public static final boolean DEBUG = false, ROOT_BUILD = false; }', encoding='utf-8')
     shutil.copytree(DEPS / 'res', stage / 'res', dirs_exist_ok=True)
@@ -101,9 +103,11 @@ def prepare_sources(stage, source_zip):
         shutil.copyfile(Path('android') / name, stage / 'assets' / name)
 
 
-def compile_apk(stage, jdk, sdk):
+def compile_apk(stage, jdk, sdk, remote_host=''):
+    if remote_host and ipaddress.IPv4Address(remote_host) not in ipaddress.ip_network('100.64.0.0/10'):
+        raise ValueError('Expected a Tailscale IPv4 address')
     platform, d8, native, source_zip = inputs()
-    prepare_sources(stage, source_zip)
+    prepare_sources(stage, source_zip, remote_host)
     aapt = sdk / 'aapt2.exe'
     run(aapt, 'compile', '--dir', stage / 'res', '-o', stage / 'resources.zip')
     run(aapt, 'link', '--manifest', 'android/AndroidManifest.xml', '-I', platform,
@@ -144,4 +148,4 @@ def compile_apk(stage, jdk, sdk):
 
 
 if __name__ == '__main__':
-    compile_apk(*map(Path, sys.argv[1:]))
+    compile_apk(*map(Path, sys.argv[1:4]), *sys.argv[4:])

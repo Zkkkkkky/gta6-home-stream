@@ -16,6 +16,9 @@ if (!$Remove) {
         throw 'Stop this Sunshine instance before changing the firewall.'
     }
 }
+if (Get-NetFirewallRule -Group 'GTA6-Remote-Stream' -ErrorAction SilentlyContinue) {
+    & (Join-Path $PSScriptRoot 'Remote-Stream.ps1') -Mode Disable
+}
 Get-NetFirewallRule -Group $group -ErrorAction SilentlyContinue | Where-Object {
     ($_ | Get-NetFirewallApplicationFilter).Program -eq $program
 } | Remove-NetFirewallRule

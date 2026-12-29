@@ -3,6 +3,7 @@
 [CmdletBinding()]
 param(
     [string] $Tools = (Join-Path $PSScriptRoot '..\..\串流项目\build\android-tools'),
+    [string] $RemoteHost = '',
     [switch] $StageOnly,
     [switch] $TestBaseline
 )
@@ -49,7 +50,9 @@ try {
     # Build with our local JDK and tools, keeping the original application ID and signing identity.
     $stage = 'runtime/android-build/' + [guid]::NewGuid().ToString('N')
     New-Item -ItemType Directory -Force -Path "$stage/gen","$stage/classes","$stage/dex" | Out-Null
-    Invoke-BuildTool 'python.exe' @('android/compile.py',$stage,$jdk,$sdk)
+    $compile = @('android/compile.py',$stage,$jdk,$sdk)
+    if ($RemoteHost) { $compile += $RemoteHost }
+    Invoke-BuildTool 'python.exe' $compile
     if ($TestBaseline) {
         # Relink only the staged manifest. Keep all Java, JNI and assets identical.
         $stagePath = (Resolve-Path -LiteralPath $stage).Path
