@@ -56,7 +56,10 @@ class RemotePatchTests(unittest.TestCase):
         self.assertIn(".followRedirects(false).followSslRedirects(false)", self.http)
         policy = self.http.split("if (serverCert == null || !baseUrl.isHttps()", 1)[1].split("HttpUrl completeUrl =", 1)[0]
         self.assertIn("baseUrl.port() != DEFAULT_HTTPS_PORT", policy)
-        self.assertIn("socketFactory(vpn.getSocketFactory())", policy)
+        self.assertIn("RemoteSockets.systemRoute(homeContext, vpn, baseUrl.host())", policy)
+        self.assertIn("vpn.getSocketFactory()", policy)
+        self.assertIn(".eventListener(homeProgress)", policy)
+        self.assertIn(".retryOnConnectionFailure(false)", policy)
         for endpoint in ("serverinfo", "applist", "launch", "resume"):
             self.assertIn(f'"{endpoint}".equals(path)', policy)
         for endpoint in ("pair", "unpair", "cancel"):
@@ -75,6 +78,58 @@ class RemotePatchTests(unittest.TestCase):
                      "source.equals(address.getAddress())", "vpn.equals(manager.getActiveNetwork())"):
             self.assertIn(item, route)
         self.assertNotIn("bindProcessToNetwork(", route)
+
+    def test_probe_never_launches_or_pairs(self):
+        run = self.home.split("@Override public void run()", 1)[1].split("catch (InterruptedException", 1)[0]
+        self.assertLess(run.index("if (testOnly && !remote)"), run.index("Intent intent = prepare();"))
+        self.assertIn("if (!testOnly) HomeRenderer.ensureReady(context);", run)
+        self.assertIn("listener.onChecked(result)", run)
+        self.assertIn("} else post(true, () -> listener.onReady(intent));", run)
+        self.assertIn("if (remote && http.homeProgress.tryOtherRoute())", self.home)
+        self.assertIn("http.homeProgress.verified(ip)", self.home)
+        self.assertIn("http.homeProgress.timeout()", self.home)
+        self.assertNotIn("tryOtherRoute(", self.conn)
+
+    def test_remote_timeout_phases_and_fallback(self):
+        java = shutil.which("java") or ROOT.parent / "串流项目/build/android-tools/jdk-17.0.21.1+2/bin/java.exe"
+        if not Path(java).is_file():
+            self.skipTest("JDK required")
+        # Compile the actual observer with a deterministic clock and stand-ins for
+        # OkHttp event argument types. No external connection is made.
+        code = (JAVA / "RemoteProgress.java").read_text(encoding="utf-8")
+        code = code[code.index("public final class RemoteProgress"):].replace("@Override ", "")
+        source = self.stage / "CheckEvents.java"
+        source.write_text("""
+class CheckEvents {
+    static void check(boolean value) { if (!value) throw new AssertionError(); }
+    public static void main(String[] args) {
+        RemoteProgress trace = new RemoteProgress();
+        String ip = "100.66.0.42";
+        check(trace.begin(ip, "serverinfo"));
+        check(trace.timeout().contains("TCP 47984"));
+        check(trace.tryOtherRoute());
+        check(!trace.begin(ip, "serverinfo"));
+        trace.secureConnectStart(null);
+        check(!trace.tryOtherRoute() && trace.timeout().contains("TLS"));
+        trace.secureConnectEnd(null, null);
+        check(!trace.tryOtherRoute() && trace.timeout().contains("等待电脑响应"));
+        trace.responseHeadersEnd(null, null);
+        check(trace.timeout().contains("接收数据"));
+        check(!trace.begin(ip, "applist"));
+        check(trace.timeout().contains("游戏列表") && trace.timeout().contains("TCP 47984"));
+        check(new RemoteProgress().begin(ip, "serverinfo"));
+        trace.verified(ip);
+        check(!new RemoteProgress().begin(ip, "launch"));
+        check(new RemoteProgress().begin("100.66.0.43", "launch"));
+    }
+}
+class EventListener {}
+class Call {}
+class Handshake {}
+class Response {}
+class SystemClock { static long elapsedRealtime() { return 100; } }
+""" + code.replace("public final class", "final class"), encoding="utf-8")
+        subprocess.run([str(java), "-Dfile.encoding=UTF-8", str(source)], check=True)
 
     def test_address_boundaries_and_session_limits(self):
         # Exercise the exact Java predicates and staged quality block without Android stubs.

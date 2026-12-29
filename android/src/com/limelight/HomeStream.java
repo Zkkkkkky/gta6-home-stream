@@ -47,6 +47,7 @@ public final class HomeStream {
         void onStatus(String text);
         void onPin(String pin);
         void onReady(Intent game);
+        void onChecked(String message);
         void onError(String message);
     }
 
@@ -86,10 +87,14 @@ public final class HomeStream {
     }
 
     public synchronized void connect(String ipv4) {
+        connect(ipv4, false);
+    }
+
+    public synchronized void connect(String ipv4, boolean testOnly) {
         String target = ipv4 == null ? "" : ipv4.trim();
-        if (current != null && current.ip.equals(target)) return;
+        if (current != null && current.ip.equals(target) && current.testOnly == testOnly) return;
         cancel();
-        current = new Attempt(target);
+        current = new Attempt(target, testOnly);
         current.start();
     }
 
@@ -127,15 +132,17 @@ public final class HomeStream {
     private final class Attempt extends Thread {
         private final String ip;
         private final boolean remote;
+        private final boolean testOnly;
         private volatile NvHTTP http;
         private LimelightCryptoProvider crypto;
         private ComputerDetails.AddressTuple address;
         private String id;
 
-        Attempt(String ip) {
+        Attempt(String ip, boolean testOnly) {
             super("HomeStream");
             this.ip = ip;
             this.remote = isRemoteAddress(ip);
+            this.testOnly = testOnly;
         }
 
         private void check() throws InterruptedException {
@@ -157,6 +164,7 @@ public final class HomeStream {
         @Override public void run() {
             try {
                 if (!remote && !isHomeAddress(ip)) throw new Problem("请输入家中电脑的局域网或 Tailscale IPv4 地址。");
+                if (testOnly && !remote) throw new Problem("请先选择异地电脑。");
                 if (remote) {
                     if (savedCertificate(trust) == null || trust.getString("uuid", "").isEmpty())
                         throw new Problem(REMOTE_PAIR);
@@ -167,10 +175,14 @@ public final class HomeStream {
                 address = new ComputerDetails.AddressTuple(ip, NvHTTP.DEFAULT_HTTP_PORT);
                 crypto = PlatformBinding.getCryptoProvider(context);
                 id = new IdentityManager(context).getUniqueId();
-                HomeRenderer.ensureReady(context);
+                if (!testOnly) HomeRenderer.ensureReady(context);
                 check();
                 Intent intent = prepare();
-                post(true, () -> listener.onReady(intent));
+                if (testOnly) {
+                    String result = "检测通过 · " + http.homeProgress.route() +
+                            "。电脑证书、配对和 GTA6 入口均已确认。未启动游戏。";
+                    post(true, () -> listener.onChecked(result));
+                } else post(true, () -> listener.onReady(intent));
             } catch (InterruptedException ignored) {
                 // Cancellation is silent.
             } catch (Problem problem) {
@@ -184,7 +196,7 @@ public final class HomeStream {
             } catch (SSLException e) {
                 error(remote ? REMOTE_MISMATCH : "无法验证主机身份。请核对电脑地址，再重新配对。");
             } catch (SocketTimeoutException e) {
-                error(remote ? "异地连接超时。请检查两端的 Tailscale 和电脑端异地串流授权。"
+                error(remote && http != null ? http.homeProgress.timeout()
                         : "主机响应超时，请检查电脑端服务后重试。");
             } catch (IOException e) {
                 error(remote ? "异地连接未完成。请检查两端的 Tailscale、电脑地址和异地串流授权。"
@@ -284,14 +296,30 @@ public final class HomeStream {
 
         private String readInfo() throws Exception {
             check();
+            if (remote) status("正在验证异地电脑 · TCP 47984…");
             try {
                 return http.getServerInfo(remote);
             } catch (HostHttpResponseException | SSLException | RemoteNetwork.Unavailable e) {
                 throw e;
             } catch (IOException transientFailure) {
+                if (remote && http.homeProgress.tryOtherRoute())
+                    status("首次连接未成功，正在通过另一种 VPN 连接方式重试…");
                 Thread.sleep(450);
                 check();
                 return http.getServerInfo(remote);
+            }
+        }
+
+        private Iterable<NvApp> readApps() throws Exception {
+            if (remote) status("已验证电脑，正在读取 GTA6 入口…");
+            try {
+                return http.getAppList();
+            } catch (SocketTimeoutException e) {
+                if (!remote) throw e;
+                check();
+                http.homeProgress.tryOtherRoute();
+                status("读取游戏列表超时，正在重试…");
+                return http.getAppList();
             }
         }
 
@@ -320,13 +348,14 @@ public final class HomeStream {
             check();
             // Always use the authenticated HTTPS app list. Do not trust IDs from the UI or cache.
             NvApp game = null;
-            for (NvApp app : http.getAppList()) {
+            for (NvApp app : readApps()) {
                 if (!GAME.equals(app.getAppName())) continue;
                 if (game != null || app.getAppId() <= 0) throw new Problem("电脑端 GTA6 入口重复或无效，请检查配置。");
                 game = app;
             }
             if (game == null) throw new Problem("电脑端未发布 GTA6 入口，请重启家庭串流服务。");
-            if (host.runningGameId != 0 && host.runningGameId != game.getAppId()) {
+            if (remote) http.homeProgress.verified(ip);
+            if (!testOnly && host.runningGameId != 0 && host.runningGameId != game.getAppId()) {
                 throw new Problem("电脑正在串流其他应用，请先在原设备上结束该会话。");
             }
             check();

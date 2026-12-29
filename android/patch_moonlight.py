@@ -31,6 +31,7 @@ modify("nvstream/http/NvHTTP.java", [
     private volatile boolean homeCanceled;
     private volatile okhttp3.Call pairingCall;
     private android.content.Context homeContext;
+    public final com.limelight.RemoteProgress homeProgress = new com.limelight.RemoteProgress();
 
     public NvHTTP withHomeContext(android.content.Context context) {
         homeContext = context.getApplicationContext();
@@ -69,7 +70,13 @@ modify("nvstream/http/NvHTTP.java", [
                 throw new IOException("异地连接仅允许已配对电脑的加密串流。");
             }
             android.net.Network vpn = com.limelight.RemoteNetwork.requireRoute(homeContext, baseUrl.host());
-            client = client.newBuilder().socketFactory(vpn.getSocketFactory()).build();
+            // Both paths are confined to the same verified VPN. Never fall back to
+            // arbitrary cellular sockets, an HTTP proxy, or unpaired discovery.
+            javax.net.SocketFactory factory = homeProgress.begin(baseUrl.host(), path)
+                    ? com.limelight.RemoteSockets.systemRoute(homeContext, vpn, baseUrl.host())
+                    : vpn.getSocketFactory();
+            client = client.newBuilder().socketFactory(factory).eventListener(homeProgress)
+                    .connectTimeout(6, TimeUnit.SECONDS).retryOnConnectionFailure(false).build();
         }
         HttpUrl completeUrl = getCompleteUrl(baseUrl, path, query);"""),
     ("Response response = performAndroidTlsHack(client).newCall(request).execute();",

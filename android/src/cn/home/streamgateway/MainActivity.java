@@ -57,7 +57,7 @@ public final class MainActivity extends Activity implements HomeStream.Listener 
     private long reconnectAfter;
     private AlertDialog cancelPrompt;
     private Button connect, edit, settings, updateButton;
-    private Button localMode, remoteMode;
+    private Button localMode, remoteMode, remoteTest;
     private Switch saver;
     private TextView message, code, caption, profile, headingLabel;
 
@@ -258,6 +258,11 @@ public final class MainActivity extends Activity implements HomeStream.Listener 
         onStatus(text);
     }
 
+    @Override public void onChecked(String text) {
+        busy = retrying = autoPending = false;
+        onStatus(text);
+    }
+
     @Override public void onReady(Intent stream) {
         busy = false;
         updateControls();
@@ -293,6 +298,9 @@ public final class MainActivity extends Activity implements HomeStream.Listener 
         localMode.setBackground(shape(away ? 0xff2c395c : MINT, 12));
         remoteMode.setBackground(shape(away ? MINT : 0xff2c395c, 12));
         saver.setVisibility(away ? View.VISIBLE : View.GONE);
+        remoteTest.setVisibility(away ? View.VISIBLE : View.GONE);
+        remoteTest.setEnabled(!busy);
+        remoteTest.setAlpha(busy ? 0.55f : 1f);
         String text = status != null ? status : away
                 ? "打开两端的 Tailscale，确认电脑已允许这台手机。使用移动网络会消耗流量。"
                 : paired
@@ -388,6 +396,18 @@ public final class MainActivity extends Activity implements HomeStream.Listener 
         message.setMinLines(2);
         add(info, message, 6);
         add(top, info, 10);
+        remoteTest = button("检测异地连接", false);
+        remoteTest.setTextColor(MINT);
+        remoteTest.setTextSize(14);
+        remoteTest.setOnClickListener(v -> {
+            if (busy || !remote()) return;
+            updates.interruptCheck();
+            autoPending = retrying = false;
+            busy = true;
+            onStatus("正在检测异地连接，不会启动游戏…");
+            home.connect(address(), true);
+        });
+        add(top, remoteTest, 8);
         LinearLayout.LayoutParams controlsSize = wide ? new LinearLayout.LayoutParams(0, WRAP, 1f)
                 : new LinearLayout.LayoutParams(FILL, WRAP);
         if (wide) controlsSize.leftMargin = dp(28);
