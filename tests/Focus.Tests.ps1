@@ -5,7 +5,7 @@ Get-WindowApi | Out-Null
 Add-Type -TypeDefinition @'
 using System;
 public static class FakeGameWindow {
-    public static bool icon, visible, firstSuccess, lostGame;
+    public static bool icon, visible, firstSuccess, lostGame, full, actualActivation;
     public static IntPtr front;
     public static string calls;
     public static bool IsIconic(IntPtr h) { return h == (IntPtr)11 && icon; }
@@ -17,8 +17,11 @@ public static class FakeGameWindow {
     }
     public static bool SetForegroundWindow(IntPtr h) {
         calls += "focus" + h + " ";
+        if (actualActivation) front = h;
         return firstSuccess || calls.Contains("show22:9 ");
     }
+    public static bool IsDesktop(IntPtr h) { return h == (IntPtr)44; }
+    public static bool CoversMonitor(IntPtr h) { return full && h == (IntPtr)22; }
     public static bool ShowWindowAsync(IntPtr h, int cmd) {
         calls += "show" + h + ":" + cmd + " ";
         if (h == (IntPtr)11 && cmd == 6) { front = (IntPtr)22; }
@@ -99,4 +102,43 @@ Assert-Focus 'another app in foreground' 'focus22' $tequila
 [FakeGameWindow]::front = [IntPtr]11
 $tequila.Mode = 'focusOnly'
 Assert-Focus 'manual mode leaves the launcher open' 'focus22' $tequila
+
+$tequila.Mode = 'invokeButton'
+$tequila | Add-Member -NotePropertyName Game -NotePropertyValue 'C:\Fixture\tequila.exe'
+$game | Add-Member -NotePropertyName Path -NotePropertyValue $tequila.Game
+$script:sequence = @()
+function Start-Sleep([int]$Milliseconds) {
+    if ($Milliseconds -ne 250) { return }
+    $script:sample++
+    if ($script:sample -le $script:sequence.Count) {
+        $state = $script:sequence[$script:sample - 1]
+        [FakeGameWindow]::front = [IntPtr][int]$state[0]
+        [FakeGameWindow]::full = [bool]$state[1]
+        [FakeGameWindow]::lostGame = [bool]$state[2]
+    }
+}
+function Write-LaunchLog([string]$Message) { $script:result = $Message }
+function Assert-Presentation($Name, $Events, $Expected, $LogPattern) {
+    $script:sample = 0
+    $script:result = ''
+    $script:sequence = $Events
+    [FakeGameWindow]::calls = ''
+    [FakeGameWindow]::lostGame = $false
+    Confirm-TequilaPresentation $game $tequila
+    if ([FakeGameWindow]::calls.Trim() -ne $Expected -or $script:result -notmatch $LogPattern) {
+        throw "$Name calls=$([FakeGameWindow]::calls), log=$script:result"
+    }
+    $script:checks++
+}
+[FakeGameWindow]::actualActivation = $true
+Assert-Presentation 'ready before mode switch' @(@(22,0),@(22,0),@(22,1)) '' 'Verified'
+Assert-Presentation 'menu returns after ready' @(@(22,0),@(22,1),@(11,1)) 'focus22' 'Verified'
+Assert-Presentation 'desktop returns after ready' @(@(22,0),@(22,1),@(44,1)) 'focus22' 'Verified'
+Assert-Presentation 'another app must not be interrupted' @(@(22,1),@(33,1),@(11,1)) '' 'Another window'
+Assert-Presentation 'recycled game handle' @(@(22,0),@(11,1,1)) '' 'not confirmed'
+Assert-Presentation 'windowed choice stays windowed' @(@(11,0),@(11,0)) '' 'fullscreen=False'
+[FakeGameWindow]::actualActivation = $false
+Assert-Presentation 'bounded retry when Windows denies focus' @(@(44,1),@(44,1)) 'focus22 focus22' 'not confirmed'
+$game.Path = 'C:\Other\tequila.exe'
+Assert-Presentation 'no changes for unmatched path' @(@(11,1),@(11,1)) '' '^$'
 Write-Host "Focus tests passed ($script:checks assertions)."

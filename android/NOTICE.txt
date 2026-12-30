@@ -1,9 +1,9 @@
 GTA6 家庭串流 · Android 版
 开源组件与版权声明 / Open-source notices
-2026-12-29
+2026-12-30
 
 这是基于 Moonlight for Android v12.2 的独立修改版。Moonlight 上游团队未发布此版本。
-修改内容包括家庭与异地入口、配对与连接界面、应用内更新、启动流程、网络统计、弱网恢复、资源及打包方式。
+修改内容包括家庭与异地入口、配对与连接界面、应用内更新、启动流程、网络统计、弱网恢复、游戏内控制面板、蓝牙自适应扳机测试与游戏扳机回传、资源及打包方式。
 改动保存在 android/src、android/res、AndroidManifest.xml、patch_moonlight.py 和构建脚本中。
 本 Android 组合程序依 GNU General Public License 第 3 版提供，许可全文见同目录 LICENSE。
 可按该许可使用、研究、修改和再分发。程序按原样提供，不附带任何担保。
@@ -35,6 +35,8 @@ Native library
   cpufeatures. Original notices are retained in their source files.
 
 Java and Android libraries
+  HiddenApiBypass 6.1 (Apache License 2.0, Copyright 2021-2025 LSPosed)
+  https://github.com/LSPosed/AndroidHiddenApiBypass
   Bouncy Castle bcprov-jdk18on 1.85.2, bcpkix-jdk18on and bcutil-jdk18on 1.85 (MIT)
   JCodec 0.2.5 (FreeBSD)
   JmDNS 3.6.3 (Apache License 2.0)
@@ -49,6 +51,15 @@ Java and Android libraries
   multi-release overlays, Java module descriptors and JAR signatures.
   OkHttp uses the Public Suffix List, https://publicsuffix.org/list/ (MPL 2.0).
   https://mozilla.org/MPL/2.0/
+
+Bluetooth DualSense test and in-stream feedback (GPL-3.0)
+  Adapted for this app from the Bluetooth transport, device matching and trigger
+  report examples in Starwire v0.3.0 (SicarioGaming) and Moonlight V+ (qiin2333).
+  https://github.com/SicarioGaming/Starwire/tree/v0.3.0
+  https://github.com/qiin2333/moonlight-vplus
+  Local changes include a standalone test activity, single-controller checks,
+  fixed test effects with a timeout, Moonlight 0x5503 feedback routing, effect
+  validation, coalescing and release on interruption.
 
 ---------------------------------------------------------------
 ENet

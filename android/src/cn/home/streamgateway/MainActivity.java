@@ -34,6 +34,7 @@ import com.limelight.HomeRenderer;
 import com.limelight.BuildConfig;
 import com.limelight.HomeStream;
 import com.limelight.RemoteRecovery;
+import com.limelight.StreamResolution;
 import com.limelight.R;
 import com.limelight.preferences.StreamSettings;
 
@@ -56,12 +57,13 @@ public final class MainActivity extends Activity implements HomeStream.Listener 
     // A play request belongs to a button press. Never restore it with the activity.
     private enum Action { IDLE, PAIR, CHECK, PLAY, RETRY }
     private final RemoteRecovery recovery = new RemoteRecovery();
+    private int sessionResolution, sessionMetrics = -1;
     private Action action = Action.IDLE;
     private boolean foreground, busy;
     private String status, pin;
     private long reconnectAfter;
     private AlertDialog cancelPrompt;
-    private Button connect, edit, settings, updateButton;
+    private Button connect, edit, settings, updateButton, triggerTest;
     private Button localMode, remoteMode, remoteTest;
     private Switch saver, adaptive, stats;
     private TextView remoteHelp;
@@ -179,8 +181,8 @@ public final class MainActivity extends Activity implements HomeStream.Listener 
         }
         status = remote() ? "正在通过 Tailscale 连接…" : "正在连接家中电脑…";
         refresh();
-        if (action == Action.RETRY && remote()) {
-            if (recovery.expired(SystemClock.elapsedRealtime())) {
+        if (action == Action.RETRY) {
+            if (remote() && recovery.expired(SystemClock.elapsedRealtime())) {
                 onError("恢复超时。请检查专网连接后点「开始游戏」。");
                 return;
             }
@@ -194,6 +196,8 @@ public final class MainActivity extends Activity implements HomeStream.Listener 
         handler.removeCallbacks(start);
         home.cancel();
         recovery.reset();
+        sessionResolution = 0;
+        sessionMetrics = -1;
         action = Action.IDLE;
         busy = false;
         pin = status = null;
@@ -212,6 +216,8 @@ public final class MainActivity extends Activity implements HomeStream.Listener 
             }
             action = home.hasPairing() ? Action.PLAY : Action.PAIR;
             recovery.reset();
+            sessionResolution = 0;
+            sessionMetrics = -1;
             begin();
         } else if (pin == null) {
             cancel();
@@ -308,7 +314,11 @@ public final class MainActivity extends Activity implements HomeStream.Listener 
         onStatus("正在打开 GTA6…");
         stream.putExtra("homeRetry", action == Action.PLAY);
         stream.putExtra("homeResumeOnly", action == Action.RETRY);
-        stream.putExtra("remoteDataSaver", remote() && options.getBoolean("remoteSaver", true));
+        boolean saving = remote() && options.getBoolean("remoteSaver", true);
+        if (!StreamResolution.allowed(sessionResolution, saving)) sessionResolution = 0;
+        stream.putExtra("homeResolution", sessionResolution);
+        stream.putExtra("homeMetrics", sessionMetrics);
+        stream.putExtra("remoteDataSaver", saving);
         if (remote()) {
             stream.putExtra("remoteAdaptive", options.getBoolean("remoteAdaptive", true));
             stream.putExtra("remoteStats", options.getBoolean("remoteStats", true));
@@ -324,7 +334,27 @@ public final class MainActivity extends Activity implements HomeStream.Listener 
         if (request == PLAY) {
             // Only an active play request may start recovery. Ignore stale Activity results.
             if (busy || (action != Action.PLAY && action != Action.RETRY)) return;
-            if (remote() && data != null && !isFinishing()
+            if (data != null) {
+                int metrics = data.getIntExtra("homeMetrics", sessionMetrics);
+                if (metrics >= -1 && metrics <= 2) sessionMetrics = metrics;
+            }
+            if (result == StreamResolution.CHANGE && data != null && !isFinishing()) {
+                int height = data.getIntExtra("homeResolution", -1);
+                if (height == sessionResolution || !StreamResolution.allowed(height,
+                        remote() && options.getBoolean("remoteSaver", true))) {
+                    onError("分辨率选择无效。请点「开始游戏」接回。");
+                    return;
+                }
+                sessionResolution = height;
+                // A resolution change must not replace a lower adaptive cap with
+                // the configured bitrate, or turn a resume into a new launch.
+                int delay = remote() ? recovery.beginResolutionChange(SystemClock.elapsedRealtime()) : 1800;
+                action = Action.RETRY;
+                busy = true;
+                onStatus("正在切换至" + (height == 0 ? "自动分辨率" : " " + height + "p") + "，稍后接回游戏…");
+                handler.removeCallbacks(start);
+                handler.postDelayed(start, delay);
+            } else if (remote() && data != null && !isFinishing()
                     && (result == RemoteRecovery.LOST || result == RemoteRecovery.ADAPT)) {
                 scheduleRecovery(data.getLongExtra("remotePlayed", 0), data.getIntExtra("remoteCap", 0),
                         result == RemoteRecovery.ADAPT, "异地串流中断。");
@@ -337,6 +367,8 @@ public final class MainActivity extends Activity implements HomeStream.Listener 
                 action = Action.IDLE;
                 busy = false;
                 status = null;
+                sessionResolution = 0;
+                sessionMetrics = -1;
             }
         }
     }
@@ -361,6 +393,8 @@ public final class MainActivity extends Activity implements HomeStream.Listener 
         remoteTest.setVisibility(away ? View.VISIBLE : View.GONE);
         remoteTest.setEnabled(!busy);
         remoteTest.setAlpha(busy ? 0.55f : 1f);
+        triggerTest.setEnabled(!busy);
+        triggerTest.setAlpha(busy ? 0.55f : 1f);
         String text = status != null ? status : away
                 ? "打开两端的 Tailscale，确认电脑已允许这台手机。使用移动网络会消耗流量。"
                 : paired
@@ -507,6 +541,14 @@ public final class MainActivity extends Activity implements HomeStream.Listener 
             });
         });
         add(controls, settings, 7);
+        triggerTest = button("PS5 蓝牙扳机测试", false);
+        triggerTest.setTextColor(MINT);
+        triggerTest.setOnClickListener(v -> {
+            if (busy || !foreground || isFinishing()) return;
+            updates.interruptCheck();
+            if (!updates.active()) startActivity(new Intent(this, TriggerTestActivity.class));
+        });
+        add(controls, triggerTest, 8);
         LinearLayout links = new LinearLayout(this);
         updateButton = button("检查更新  ·  " + updates.version, false);
         updateButton.setBackgroundColor(0);

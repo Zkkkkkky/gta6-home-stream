@@ -23,6 +23,15 @@ def sockets(route=ROUTE, start=23456):
 
 
 class SessionTests(unittest.TestCase):
+    def test_rotating_host_log_stays_in_config(self):
+        home = Path("fixture")
+        stamp = "sunshine-20261230-200913-223.log"
+        self.assertEqual(badge._log_path(home, stamp), home / "config/logs" / stamp)
+        self.assertEqual(badge._log_path(home, "sunshine.log"), home / "config/sunshine.log")
+        for invalid in ("", "../sunshine.log", "host.log", "logs/" + stamp, stamp + ".1"):
+            with self.assertRaises(ValueError):
+                badge._log_path(home, invalid)
+
     def setUp(self):
         self.media = self.enterContext(patch.object(badge, "_media_open", return_value=True))
 

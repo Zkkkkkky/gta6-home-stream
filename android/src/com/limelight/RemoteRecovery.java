@@ -25,6 +25,13 @@ public final class RemoteRecovery {
 
     public int cap() { return cap; }
     public int attempts() { return attempts; }
+    // A button press gets a fresh transport window. Keep any adaptive limit,
+    // change count and cooldown from this play session.
+    public int beginResolutionChange(long now) {
+        attempts = 0;
+        return retry(now, 0, 0, false);
+    }
+
     public boolean expired(long now) { return attempts > 0 && now >= until; }
     public long allowChangeAt() {
         if (changes >= 2) return Long.MAX_VALUE;

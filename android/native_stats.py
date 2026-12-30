@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import tempfile
 from zipfile import ZipFile
+import patch_triggers
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -120,6 +121,7 @@ def _sources(core):
                 if name.endswith(('.c', '.h', '.a', '.inc', '.mk', '.inl')):
                     _write(core, name, z.read(item))
     video = core / 'moonlight-common-c/src/VideoStream.c'
+    patch_triggers.apply_native(core)
     video.write_text(_patch(video.read_text(encoding='utf8')), encoding='utf8', newline='\n')
     shutil.copyfile(Path(__file__).with_name('packet_stats.h'), video.with_name('packet_stats.h'))
     make = (core / 'Android.mk').read_text(encoding='utf8')

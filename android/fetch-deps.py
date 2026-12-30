@@ -9,6 +9,7 @@ from concurrent.futures import ThreadPoolExecutor
 DEST = Path(__file__).resolve().parents[1] / "runtime" / "android-deps"
 CACHE = DEST / "cache"
 ARTIFACTS = """\
+https://repo.maven.apache.org/maven2/org/lsposed/hiddenapibypass/hiddenapibypass/6.1/hiddenapibypass-6.1.aar e3161dd21c97a4540b1698a33f7062aeaa1450008e1e2176070e5380f7a6324c
 https://repo.maven.apache.org/maven2/org/bouncycastle/bcprov-jdk18on/1.85.2/bcprov-jdk18on-1.85.2.jar 986b0fb92ec10e0c66b43e036ce0077e6150cfaecd1db9fb92b56672e157afe5
 https://repo.maven.apache.org/maven2/org/bouncycastle/bcpkix-jdk18on/1.85/bcpkix-jdk18on-1.85.jar c9f82b2d4e99c4bbdfccf684e52cc06ea06a0b567bfd0d08f9c5a3f417055996
 https://repo.maven.apache.org/maven2/org/bouncycastle/bcutil-jdk18on/1.85/bcutil-jdk18on-1.85.jar 590f55ed5d68529239898a4a5c4f730b6e37f45d1cfa3fbe51f8485abe32c42d

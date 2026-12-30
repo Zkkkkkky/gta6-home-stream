@@ -1,9 +1,11 @@
 """Offline pairing UI and stale-request tests. No Tk windows, sockets or profile access."""
 from contextlib import ExitStack
+import json
 import os
 from pathlib import Path
 import sys
 from types import SimpleNamespace
+from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock, call, patch
 
@@ -31,11 +33,73 @@ def widget(*args, **options):
     return item
 
 
+class SavedDeviceTests(unittest.TestCase):
+    def test_backend_profiles_survive_relaunch_without_extra_apps(self):
+        with TemporaryDirectory() as d, patch.object(host, "CONFIG", Path(d)):
+            marker = Path(d) / "home-vibepollo"
+            for enabled in (False, True, False):
+                if enabled:
+                    marker.write_text("2.18.9\n", encoding="ascii")
+                elif marker.exists():
+                    marker.unlink()
+                host.write_config()
+                data = json.loads((Path(d) / "apps.json").read_text("utf-8"))
+                config = (Path(d) / "sunshine.conf").read_text("utf-8")
+                self.assertEqual([a["name"] for a in data["apps"]], ["GTA6"])
+                for setting in ("origin_web_ui_allowed = pc", "upnp = disabled",
+                                "lan_encryption_mode = 2", "wan_encryption_mode = 2"):
+                    self.assertIn(setting, config)
+                if enabled:
+                    self.assertIn("gamepad = vhf_ds5", config)
+                    self.assertNotIn("vigembus", config)
+                    self.assertFalse(data["apps"][0]["allow-client-commands"])
+                    self.assertEqual(set(data["removed-system-apps"]), {"monitor", "input"})
+                    self.assertEqual(host.pending(), [])
+                else:
+                    self.assertIn("gamepad = x360", config)
+                    self.assertNotIn("removed-system-apps", data)
+
+    def test_counts_only_intact_records_and_never_writes_state(self):
+        with TemporaryDirectory() as d, patch.object(host, "CONFIG", Path(d)):
+            path = Path(d) / "sunshine_state.json"
+            self.assertIsNone(host.saved_device_count())
+            for payload, expected in [
+                ({"root": {"named_devices": [{"uuid": "a"}, {"uuid": "b"}]}}, 2),
+                ({"root": {"named_devices": []}}, 0),
+                ({"root": {"named_devices": [{}]}}, None),
+                ({"root": {}}, None),
+            ]:
+                raw = json.dumps(payload).encode("utf-8-sig")
+                path.write_bytes(raw)
+                self.assertEqual(host.saved_device_count(), expected)
+                self.assertEqual(path.read_bytes(), raw)
+            path.write_bytes(b"{")
+            self.assertIsNone(host.saved_device_count())
+
+    def test_diagnostics_distinguish_unavailable_from_empty(self):
+        with TemporaryDirectory() as d, patch.object(host, "RUNTIME", Path(d)):
+            path = Path(d) / "panel-status.json"
+            panel.record_status(False, 0, 0, FileNotFoundError())
+            self.assertIsNone(json.loads(path.read_text("utf8"))["paired"])
+            panel.record_status(True, 0, 0)
+            self.assertEqual(json.loads(path.read_text("utf8"))["paired"], 0)
+
+    def test_missing_server_does_not_initialize_a_fresh_directory(self):
+        with TemporaryDirectory() as d, patch.object(host, "BIN", Path(d) / "missing"), \
+                patch.object(host, "home_ip", return_value=PC), patch.object(host, "running", return_value=False), \
+                patch.object(host, "write_config") as write, patch.object(host.subprocess, "run", return_value=SimpleNamespace(returncode=0)):
+            with self.assertRaises(FileNotFoundError) as error:
+                host.start()
+            self.assertEqual(Path(error.exception.filename), host.BIN / "sunshine.exe")
+            write.assert_not_called()
+
+
 class PanelTests(unittest.TestCase):
     def setUp(self):
         stack = ExitStack()
         self.addCleanup(stack.close)
         self.server = stack.enter_context(patch.object(panel, "host"))
+        self.server.vibepollo.return_value = False
         self.server.home_ip.return_value = PC
         self.server.pending.return_value = []
         self.server.release_disconnected.side_effect = lambda watch, entries: entries
@@ -59,6 +123,17 @@ class PanelTests(unittest.TestCase):
     def receive(self, *requests):
         self.ui.queue.put((PC, list(requests), []))
         self.ui.process()
+
+    def test_vibepollo_pairing_needs_manual_submit(self):
+        self.server.vibepollo.return_value = True
+        self.receive()
+        self.assertIn("PS5", self.ui.status.options["text"])
+        self.assertIn("托盘", self.ui.request.options["text"])
+        self.assertEqual(self.ui.accept.options["state"], "normal")
+        self.ui.pin.get.return_value = "123"
+        self.ui.approve()
+        self.assertFalse(self.ui.pairing)
+        self.server.pair.assert_not_called()
 
     def receive_error(self, error):
         self.root.after.reset_mock()
@@ -84,6 +159,41 @@ class PanelTests(unittest.TestCase):
         self.assertEqual(self.ui.accept.options["state"], "normal")
         self.assertEqual(self.ui.requests, [REPLACEMENT])
         self.ui.retry_start()  # Late timer from a previous failure.
+        self.server.start.assert_called_once_with()
+
+    def test_offline_shows_saved_count_without_granting_management_access(self):
+        self.server.saved_device_count.return_value = 3
+        self.ui.queue.put((PC, [], [{"uuid": "old"}]))
+        self.ui.process()
+        self.receive_error(FileNotFoundError())
+        self.assertIn("已保存 3 台", self.ui.devices.options["text"])
+        self.assertEqual(self.ui.devices.options["state"], "disabled")
+        self.assertFalse(self.ui.clients)
+        with patch.object(panel.messagebox, "showinfo") as message:
+            self.ui.manage()
+            message.assert_not_called()
+        self.server.saved_device_count.return_value = None
+        self.receive_error(TimeoutError())
+        self.assertEqual(self.ui.devices.options["text"], "设备未读取")
+        self.receive()
+        self.assertEqual(self.ui.devices.options["state"], "normal")
+        self.assertEqual(self.ui.devices.options["text"], "已配对设备  0")
+
+    def test_external_start_recovers_after_failed_retries(self):
+        for _ in range(4):
+            self.receive_error(FileNotFoundError())
+        self.assertIn(call(6000, self.ui.wait_for_service), self.root.after.call_args_list)
+        self.server.running.side_effect = [False, True]
+        self.ui.wait_for_service()
+        self.ui.process()
+        self.server.start.assert_not_called()
+        self.server.api.return_value = {"named_certs": [{"uuid": "original"}]}
+        self.ui.wait_for_service()
+        self.ui.process()
+        self.ui.process()
+        self.assertTrue(self.ui.online)
+        self.assertEqual(self.ui.devices.options["text"], "已配对设备  1")
+        self.ui.wait_for_service()
         self.server.start.assert_called_once_with()
 
     def test_retry_limit_manual_restart_and_permanent_errors(self):

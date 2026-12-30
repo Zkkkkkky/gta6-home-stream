@@ -61,6 +61,7 @@ https://media.xiph.org/opus/models/opus_data-a5177ec6fb7d15058e99e57029746100121
 SHA256  a5177ec6fb7d15058e99e57029746100121f68e4890b1467d4094aa336b6013e
 
 [JVM inputs, SHA-256 of original JAR/AAR artifacts]
+e3161dd21c97a4540b1698a33f7062aeaa1450008e1e2176070e5380f7a6324c  https://repo.maven.apache.org/maven2/org/lsposed/hiddenapibypass/hiddenapibypass/6.1/hiddenapibypass-6.1.aar
 986b0fb92ec10e0c66b43e036ce0077e6150cfaecd1db9fb92b56672e157afe5  https://repo.maven.apache.org/maven2/org/bouncycastle/bcprov-jdk18on/1.85.2/bcprov-jdk18on-1.85.2.jar
 c9f82b2d4e99c4bbdfccf684e52cc06ea06a0b567bfd0d08f9c5a3f417055996  https://repo.maven.apache.org/maven2/org/bouncycastle/bcpkix-jdk18on/1.85/bcpkix-jdk18on-1.85.jar
 590f55ed5d68529239898a4a5c4f730b6e37f45d1cfa3fbe51f8485abe32c42d  https://repo.maven.apache.org/maven2/org/bouncycastle/bcutil-jdk18on/1.85/bcutil-jdk18on-1.85.jar
@@ -77,6 +78,7 @@ ace2a10dc8e2d5fd34925ecac03e4988b2c0f851650c94b8cef49ba1bd111478  https://repo.m
 07b8b6139665b884a162eccf97891ca50f7f56831233bf25168ae04f7b568612  https://dl.google.com/dl/android/maven2/androidx/tracing/tracing/1.0.0/tracing-1.0.0.aar
 
 [JVM published source archives]
+3da76de7a8a84f2b078461770e9804681c2e25e3a2c482ed84f819530340a801  https://repo.maven.apache.org/maven2/org/lsposed/hiddenapibypass/hiddenapibypass/6.1/hiddenapibypass-6.1-sources.jar
 b37ac84b1d5435ab7b8d166c16ab9f75e09f68f8ec50479bae433939b241b03f  https://repo.maven.apache.org/maven2/org/bouncycastle/bcprov-jdk18on/1.85.2/bcprov-jdk18on-1.85.2-sources.jar
 e5331f467331aba29bda6ddfb0df0da6d568928e29c2b0f20ea2fe123d802d20  https://repo.maven.apache.org/maven2/org/bouncycastle/bcpkix-jdk18on/1.85/bcpkix-jdk18on-1.85-sources.jar
 b470a692878f92abf00b9c3af9147a45453250a80930df8f23f1d092c55e2d5e  https://repo.maven.apache.org/maven2/org/bouncycastle/bcutil-jdk18on/1.85/bcutil-jdk18on-1.85-sources.jar

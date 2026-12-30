@@ -92,7 +92,7 @@ public final class RemoteStats {
     private final Runnable tick = this::measure;
     private final Listener listener;
     private final TextView badge, performance, notification;
-    private final boolean detailed, displayStats;
+    private boolean detailed, displayStats;
     private boolean running, hidden, packetsSupported = true;
     private String stats = "", notice = "", report = "";
 
@@ -193,6 +193,14 @@ public final class RemoteStats {
 
     void setHidden(boolean hidden) {
         this.hidden = hidden;
+        render();
+    }
+
+    void setMode(int mode) {
+        detailed = mode == 2;
+        displayStats = mode != 0;
+        stats = report = "";
+        badge.setVisibility(View.GONE);
         render();
     }
 

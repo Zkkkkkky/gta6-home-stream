@@ -185,6 +185,12 @@ import patch_stats
 import patch_recovery
 patch_stats.apply(java, modify)
 patch_recovery.apply(java, modify)
+import patch_panel
+import patch_resolution
+import patch_triggers
+patch_panel.apply(java, modify)
+patch_resolution.apply(java, modify)
+patch_triggers.apply(java, modify)
 modify("utils/Dialog.java", [
     ("HelpLauncher.launchTroubleshooting(activity);",
      """boolean remote = activity instanceof com.limelight.Game && com.limelight.HomeStream.isRemoteAddress(
@@ -196,3 +202,5 @@ modify("utils/Dialog.java", [
 modify("preferences/StreamSettings.java", [
     ("new Intent(this, PcView.class)", "new Intent(this, cn.home.streamgateway.MainActivity.class)"),
 ])
+import patch_gamepad
+patch_gamepad.apply(java, modify)

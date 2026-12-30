@@ -16,6 +16,7 @@ SOURCE = ROOT / "source/moonlight-android-12.2-full.zip"
 PREFIX = "moonlight-android-12.2/app/src/main/java/com/limelight/"
 FILES = ("Game.java", "nvstream/NvConnection.java", "nvstream/http/NvHTTP.java",
          "nvstream/http/PairingManager.java", "utils/Dialog.java", "preferences/StreamSettings.java",
+         "nvstream/jni/MoonBridge.java", "binding/input/ControllerHandler.java",
          "binding/video/MediaCodecDecoderRenderer.java")
 
 
@@ -101,6 +102,94 @@ class RemotePatchTests(unittest.TestCase):
         result = self.game.split("private void returnToHost(", 1)[1].split("\n    }", 1)[0]
         self.assertIn("stopConnection();", result)
         self.assertNotIn("quitApp(", result)
+
+    def test_panel_overlay_integration(self):
+        panel = (JAVA / "GameControls.java").read_text(encoding="utf-8")
+        decoder = (self.stage / "com/limelight" / FILES[-1]).read_text(encoding="utf-8")
+        self.assertIn("private volatile boolean detailEnabled;", decoder)
+        self.assertIn("if (detailEnabled)", decoder)
+        self.assertIn("decoderRenderer.setDetailEnabled(mode == 2)", self.game)
+        self.assertIn("remoteStats.setMode(mode)", self.game)
+        self.assertIn("controls.hideForPip(true)", self.game)
+        self.assertIn("controls.hideForPip(false)", self.game)
+        self.assertIn("controlsHandler.removeCallbacksAndMessages(null)", self.game)
+        self.assertIn("if (controls == null || !controls.back()) super.onBackPressed();", self.game)
+        self.assertIn("if (multi || !isShown() || isOpen()) return;", panel)
+        self.assertEqual(panel.count("host.quit();"), 1)
+        self.assertIn('host.quit();', panel.split('key(actions, "确认退出"', 1)[1].split("private void", 1)[0])
+        self.assertIn("shade.setVisibility(GONE)", panel)
+        self.assertIn("if (!connected || !canRecover() || quitRequested) return;", self.game)
+        self.assertLess(self.game.index("if (quitRequested && connected)"), self.game.index("RemoteRecovery.isNetworkLoss("))
+
+    def test_gamepad_session_is_bound_to_a_sony_slot_and_foreground_only(self):
+        handler = (self.stage / "com/limelight/binding/input/ControllerHandler.java").read_text(encoding="utf-8")
+        self.assertIn("context.vendorId == 0x054c", handler)
+        self.assertIn("context.productId == 0x0ce6 || context.productId == 0x0df2", handler)
+        self.assertIn("homeTriggers.bind(context.controllerNumber, context.id)", handler)
+        self.assertIn("homeTriggers.removed(deviceId)", handler)
+        self.assertIn("controllerHandler.homeTriggers = homeTriggers", self.game)
+        for method in ("protected void onPause()", "public void onUserLeaveHint()"):
+            self.assertIn("homeTriggers.visible(false)", self.game.split(method, 1)[1].split("\n    }", 1)[0])
+        for method in ("private void stopConnection()", "public void connectionTerminated(", "protected void onDestroy()"):
+            self.assertIn("homeTriggers.end()", self.game.split(method, 1)[1].split("\n    }", 1)[0])
+        self.assertIn("homeTriggers.visible(false)", self.game.split("isHidingOverlays = true;", 1)[1][:160])
+
+    def test_exit_uses_only_the_active_stream_and_can_be_interrupted(self):
+        java = shutil.which("java") or ROOT.parent / "串流项目/build/android-tools/jdk-17.0.21.1+2/bin/java.exe"
+        if not Path(java).is_file():
+            self.skipTest("JDK required")
+        active = self.game[self.game.index("private boolean controlsActive()"):self.game.index("private void attachControls()")]
+        request = self.game[self.game.index("private void requestGameExit()"):self.game.index("private void detachControls()")]
+        source = self.stage / "Exit.java"
+        source.write_text("""
+class Exit {
+    boolean connected = true, homeForeground = true, quitRequested, displayedFailureDialog, isHidingOverlays;
+    boolean isDestroyed() { return false; }
+    boolean isFinishing() { return false; }
+    boolean isInPictureInPictureMode() { return false; }
+    static class Toast {
+        static int LENGTH_SHORT, LENGTH_LONG;
+        static Toast makeText(Exit ctx, String text, int length) {return new Toast();}
+        void show(){}
+    }
+    static class KeyboardPacket {static final byte KEY_DOWN = 3, KEY_UP = 4;}
+    Exit conn = this, controlsHandler = this;
+    Runnable scheduled;
+    String keys = "";
+    void sendKeyboardInput(short k, byte direction, byte modifiers, byte flags) {
+        check(flags == 0 && modifiers == 0);
+        keys += Integer.toHexString(k & 65535) + direction + " ";
+    }
+    void postDelayed(Runnable f, int delay) {
+        check(scheduled == null && (delay == 100 || delay == 12000));
+        scheduled = f;
+    }
+    void fire(){Runnable f = scheduled; scheduled = null; f.run();}
+    static void check(boolean ok) {if(!ok) throw new AssertionError();}
+""" + active + request + """
+    public static void main(String[] args) {
+        Exit e = new Exit();
+        e.connected = false;
+        e.requestGameExit();
+        check(e.keys.isEmpty() && e.scheduled == null);
+        e.connected = true;
+        e.requestGameExit();
+        e.requestGameExit();
+        check(e.keys.equals("80863 80864 "));
+        e.homeForeground = false;
+        e.fire();
+        check(!e.quitRequested && e.keys.equals("80863 80864 ") && e.scheduled == null);
+        e = new Exit();
+        e.requestGameExit();
+        e.fire();
+        e.requestGameExit();
+        check(e.quitRequested && e.keys.equals("80863 80864 80873 80874 "));
+        e.fire();
+        check(!e.quitRequested && e.scheduled == null && e.connected);
+    }
+}
+""", encoding="utf-8")
+        subprocess.run([str(java), "-Dfile.encoding=UTF-8", "--source", "17", str(source)], check=True)
 
     def test_start_stop_race(self):
         """Run the actual patched semaphore/ownership blocks against controllable HTTP and JNI."""

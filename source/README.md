@@ -2,13 +2,15 @@
 
 2026-12-29 的集成版以 [Moonlight for Android v12.2](https://github.com/moonlight-stream/moonlight-android/releases/tag/v12.2) 为基础。应用 ID 为 `cn.home.streamgateway`。改动、构建脚本和声明在相邻的 `android/`。保留该目录和本目录即可查阅上游实现与本地差异。归档只使用公开的上游源文件和依赖源码，没有从本机运行目录打包签名密钥、主机配置、配对记录或日志。OpenSSL 源树有上游自带的测试证书及测试密钥样本。
 
+2.7.0 从加密串流的控制通道接收自适应扳机效果。`android/patch_triggers.py` 和 `android/native_stats.py` 生成原生回调，`android/patch_gamepad.py` 将手柄槽位绑定到实际设备，`StreamTriggers`、`TriggerStream` 和 `DualSenseBluetooth` 负责转发和解除。需有支持虚拟 DualSense 和扳机反馈的串流主机。普通 Xbox 360 模式下仍可使用首页独立测试。
+
 ## 本地归档
 
 | 文件 | 内容 |
 | --- | --- |
 | moonlight-android-12.2-full.zip | 完整上游 Android 树，已按原路径补齐 moonlight-common-c 及其 ENet、nanors 子模块，共 617 个文件。含原版 Gradle 工程、NDK 脚本、Opus 和 OpenSSL 预编译静态库 |
 | moonlight-mobile-deps-android.zip | 官方构建上述静态库使用的脚本、Opus 和 OpenSSL 源码。只含 Android 构建所需的子模块。Apple 平台所用 SDL、FFmpeg 与 OpenSSL 的额外测试子模块不参与此次构建 |
-| moonlight-jvm-sources.zip | Maven Central、Google Maven 和 JitPack 发布的 14 个 Java/Kotlin 源码包。内附 SHA256-URLs.txt |
+| moonlight-jvm-sources.zip | Maven Central、Google Maven 和 JitPack 发布的 15 个 Java/Kotlin 源码包。内附 SHA256-URLs.txt |
 | SHA256SUMS.txt | 此目录内归档的 SHA-256，可在此目录运行 `sha256sum -c SHA256SUMS.txt` 逐个核对 |
 | UPSTREAM.txt | 各 Git 提交和原始下载文件的 SHA-256，官方 APK 和各 ABI 库的 SHA-256，Java 依赖下载地址与原始文件校验值 |
 
@@ -25,7 +27,7 @@ Get-Content -LiteralPath .\SHA256SUMS.txt | ForEach-Object {
 
 ## 复建家庭版
 
-在工程根目录下执行。使用 Windows、PowerShell 7、Python 3.11+、curl.exe、JDK 17 与 Android SDK Build Tools。工具根目录通过 `-Tools` 指定，目录结构须与 `android/build.ps1` 中的 `$jdk`、`$sdk` 一致。示例路径下放置 `jdk-17.0.21.1+2/bin` 和 `android-15`，后者应含 aapt2、zipalign、core-lambda-stubs.jar 与 lib/apksigner.jar。首次运行还会下载并按 SHA-256 验证 API 37 的平台文件、D8、原始上游标签包及 14 个依赖。
+在工程根目录下执行。使用 Windows、PowerShell 7、Python 3.11+、curl.exe、JDK 17 与 Android SDK Build Tools。工具根目录通过 `-Tools` 指定，目录结构须与 `android/build.ps1` 中的 `$jdk`、`$sdk` 一致。示例路径下放置 `jdk-17.0.21.1+2/bin` 和 `android-15`，后者应含 aapt2、zipalign、core-lambda-stubs.jar 与 lib/apksigner.jar。首次运行还会下载并按 SHA-256 验证 API 37 的平台文件、D8、原始上游标签包及 15 个依赖。
 
 从 2.4.0 起，还需把 [Windows 版 Android NDK r28c](https://dl.google.com/android/repository/android-ndk-r28c-windows.zip) 保存为工具根目录中的 `ndk-r28c.zip`。构建脚本首次提取前验证 SHA-256 为 `6bec98ac2354d8a919760889a1a41d020132e5e8cfa1b1fe51610a72c36a466b`，后续复用本机 `runtime/android-native` 下的工具链。
 
@@ -37,6 +39,8 @@ pwsh -NoProfile -File .\android\build.ps1 -Tools "C:\AndroidTools" -StageOnly
 - `android/fetch-deps.py` 固定所有 JAR/AAR 的 URL 和 SHA-256。它会核对原始缓存并重新生成 Android 类路径，提取 AndroidX Startup 资源和 OkHttp 的 PublicSuffixDatabase.list。
 - `android/native_stats.py` 核对本目录的 `moonlight-android-12.2-full.zip`，在暂存源码中加入 `android/packet_stats.h` 的视频 RTP 计数器及 JNI 读取入口，由 NDK 编译四个 ABI 的 `libmoonlight-core.so`。原版库哈希保留在 `UPSTREAM.txt` 中供历史版本对照。无需安装另一个 Moonlight 应用。
 - `android/patch_stats.py` 和 `android/patch_recovery.py` 接入统计、弱网降码率和原会话恢复。控制请求和原生会话共用单连接限制。关闭页面会取消尚未完成的请求。异地码率限制仅作用于当次游玩。
+- 2.5.0 通过 `android/patch_panel.py`、`android/patch_resolution.py` 和 `android/src/com/limelight/GameControls.java` 接入游戏内面板。分辨率切换会恢复原会话。电脑退出联动需使用主仓库新版 `scripts/Watch-Game.ps1` 和 `scripts/GameExit.cs`。
+- 2.6.0 的 `TriggerTestActivity` 在独立进程中使用 `BLUETOOTH_CONNECT` 访问已连接的 DualSense。蓝牙输出参考 [Starwire v0.3.0](https://github.com/SicarioGaming/Starwire/tree/v0.3.0/app/src/main/java/com/limelight/binding/input/dualsense)，用 HiddenApiBypass 6.1 查询设备系统支持的 HID 输出方法。此测试不依赖主机，也不接收游戏指令。ROM 对非公开接口的支持情况需实机验证。
 - `-StageOnly` 保留验证后的暂存产物，不覆盖 `mobile/`。全新环境将自行创建签名身份。不同签名不能直接覆盖安装，复建所得 APK 不保证逐字节等同。
 
 ## 发布家庭网更新

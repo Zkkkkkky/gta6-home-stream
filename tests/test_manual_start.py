@@ -62,8 +62,9 @@ class ManualStartTests(unittest.TestCase):
         actions = section("@Override protected void onNewIntent", "@Override protected void onPause")
         results = section("@Override public void onStatus", "private void refresh()")
         code = HARNESS.replace("/*STATE*/", state).replace("/*METHODS*/", actions + results)
-        recovery = (SRC / "com/limelight/RemoteRecovery.java").read_text(encoding="utf-8")
-        code += recovery[recovery.index("public final class"):].replace("public final class", "final class")
+        for name in ("RemoteRecovery", "StreamResolution"):
+            helper = (SRC / ("com/limelight/" + name + ".java")).read_text(encoding="utf-8")
+            code += helper[helper.index("public final class"):].replace("public final class", "final class")
         with TemporaryDirectory() as tmp:
             source = Path(tmp) / "Check.java"
             source.write_text(code, encoding="utf-8")
@@ -142,6 +143,58 @@ class Check extends Activity {
     static void expect(boolean ok) { if (!ok) throw new AssertionError(); }
     void lost() {
         onActivityResult(PLAY, RemoteRecovery.LOST, new Intent());
+    }
+    void resize(boolean remote) {
+        away = remote;
+        home.paired = true;
+        onResume();
+        pressConnect();
+        Intent initial = new Intent();
+        onReady(initial);
+        expect(!initial.resumeOnly && initial.height == 0 && initial.metrics == -1);
+        if (remote) {
+            onActivityResult(PLAY, RemoteRecovery.ADAPT, new Intent());
+            handler.fire();
+            onReady(new Intent());
+            expect(recovery.cap() == 5600);
+        }
+        long cooldown = recovery.allowChangeAt();
+        int previous = home.recoveries;
+        Intent selection = new Intent();
+        selection.height = remote ? 540 : 1440;
+        selection.metrics = 2;
+        onActivityResult(PLAY, StreamResolution.CHANGE, selection);
+        expect(busy && action == Action.RETRY);
+        onActivityResult(PLAY, StreamResolution.CHANGE, selection); // duplicate
+        handler.fire();
+        expect(home.recoveries == previous + 1);
+        Intent switched = new Intent();
+        onReady(switched);
+        expect(switched.resumeOnly && switched.height == selection.height && switched.metrics == 2);
+        if (remote) {
+            expect(switched.cap == 5600 && recovery.allowChangeAt() == cooldown);
+            lost();
+            handler.fire();
+            Intent rejoined = new Intent();
+            onReady(rejoined);
+            expect(rejoined.resumeOnly && rejoined.height == 540 && rejoined.metrics == 2);
+        }
+        selection.height = 0;
+        selection.metrics = 0;
+        onActivityResult(PLAY, StreamResolution.CHANGE, selection);
+        handler.fire();
+        Intent automatic = new Intent();
+        onReady(automatic);
+        expect(automatic.height == 0 && automatic.metrics == 0 && automatic.resumeOnly);
+        if (remote) expect(automatic.cap == 5600);
+        onActivityResult(PLAY, -1, null);
+        pressConnect();
+        Intent fresh = new Intent();
+        onReady(fresh);
+        expect(fresh.metrics == -1 && fresh.height == 0 && !fresh.resumeOnly && fresh.cap == 0);
+        selection.height = remote ? 1080 : 777;
+        onActivityResult(PLAY, StreamResolution.CHANGE, selection);
+        expect(handler.queued == null && !busy && action == Action.IDLE);
     }
     void interrupted() {
         away = home.paired = true;
@@ -252,21 +305,32 @@ class Check extends Activity {
         new Check().exercise(false);
         new Check().exercise(true);
         new Check().interrupted();
+        new Check().resize(false);
+        new Check().resize(true);
     }
 }
 class Intent {
     static final String ACTION_MAIN = "main";
     String getAction() { return ACTION_MAIN; }
     boolean retry, resumeOnly;
-    int cap;
+    int cap, metrics = -1, height = -1;
     void putExtra(String name, boolean value) {
         if (name.equals("homeRetry")) retry = value;
         if (name.equals("homeResumeOnly")) resumeOnly = value;
     }
-    void putExtra(String name, int value) { if (name.equals("remoteCap")) cap = value; }
+    void putExtra(String name, int value) {
+        if (name.equals("remoteCap")) cap = value;
+        if (name.equals("homeMetrics")) metrics = value;
+        if (name.equals("homeResolution")) height = value;
+    }
     void putExtra(String name, long value) {}
     long getLongExtra(String name, long value) { return 15000L; }
-    int getIntExtra(String name, int value) { return 5600; }
+    int getIntExtra(String name, int value) {
+        if (name.equals("remoteCap")) return 5600;
+        if (name.equals("homeMetrics") && metrics >= 0) return metrics;
+        if (name.equals("homeResolution")) return height;
+        return value;
+    }
 }
 abstract class Activity {
     protected void onResume() {}

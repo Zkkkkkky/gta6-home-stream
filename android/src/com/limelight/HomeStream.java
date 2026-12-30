@@ -181,7 +181,6 @@ public final class HomeStream {
             try {
                 if (!remote && !isHomeAddress(ip)) throw new Problem("请输入家中电脑的局域网或 Tailscale IPv4 地址。");
                 if (testOnly && !remote) throw new Problem("请先选择异地电脑。");
-                if (resumeOnly && !remote) throw new Problem("异地恢复已取消。");
                 if (remote) {
                     if (savedCertificate(trust) == null || trust.getString("uuid", "").isEmpty())
                         throw new Problem(REMOTE_PAIR);
@@ -282,6 +281,13 @@ public final class HomeStream {
                 // Never enter LAN re-pairing on a remote 401, TLS failure or identity mismatch.
                 return authenticatedGame(cert, uuid, false);
             }
+            if (resumeOnly) {
+                // Switching size on the LAN can only resume the already paired game.
+                // A stale authorization must not start a new PIN exchange on a timer.
+                String uuid = trust.getString("uuid", "");
+                if (cert == null || uuid.isEmpty()) throw new Problem("请先在首页重新配对电脑。");
+                return authenticatedGame(cert, uuid, false);
+            }
             if (cert != null) {
                 try {
                     return authenticatedGame(cert, trust.getString("uuid", ""), false);
@@ -357,7 +363,8 @@ public final class HomeStream {
         private Intent authenticatedGame(X509Certificate cert, String uuid, boolean justPaired) throws Exception {
             check();
             http = new NvHTTP(address, TLS_PORT, id, cert, crypto).withHomeContext(context);
-            ComputerDetails host = checkHost(readInfo());
+            String serverInfo = readInfo();
+            ComputerDetails host = checkHost(serverInfo);
             for (int i = 0; i < 2 && justPaired && host.pairState != PairState.PAIRED; i++) {
                 Thread.sleep(i == 0 ? 450 : 1000);
                 host = checkHost(readInfo());
@@ -386,6 +393,8 @@ public final class HomeStream {
             }
             check();
             return new Intent(context, Game.class)
+                    .putExtra("homeSupports4K", http.supports4K(serverInfo))
+                    .putExtra("homeResumeOnly", resumeOnly)
                     .putExtra(Game.EXTRA_HOST, ip)
                     .putExtra(Game.EXTRA_PORT, address.port)
                     .putExtra(Game.EXTRA_HTTPS_PORT, TLS_PORT)

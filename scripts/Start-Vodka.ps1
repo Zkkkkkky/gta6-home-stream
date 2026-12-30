@@ -92,6 +92,40 @@ namespace HomeStream {
         }
         [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr window, int mode);
         [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr window);
+        [StructLayout(LayoutKind.Sequential)] struct Rect { public int Left, Top, Right, Bottom; }
+        [StructLayout(LayoutKind.Sequential)] struct Point { public int X, Y; }
+        [StructLayout(LayoutKind.Sequential)] struct Monitor {
+            public int Size;
+            public Rect Display, Work;
+            public int Flags;
+        }
+        [DllImport("user32.dll")] static extern bool GetClientRect(IntPtr h, out Rect r);
+        [DllImport("user32.dll")] static extern bool ClientToScreen(IntPtr h, ref Point p);
+        [DllImport("user32.dll")] static extern IntPtr MonitorFromWindow(IntPtr h, uint flags);
+        [DllImport("user32.dll")] static extern bool GetMonitorInfo(IntPtr m, ref Monitor info);
+        [DllImport("user32.dll")] static extern IntPtr GetShellWindow();
+        [DllImport("user32.dll", CharSet=CharSet.Unicode)]
+        static extern int GetClassName(IntPtr h, System.Text.StringBuilder name, int length);
+        public static bool IsDesktop(IntPtr h) {
+            IntPtr shell = GetShellWindow();
+            if (h == IntPtr.Zero || shell == IntPtr.Zero || Owner(h) != Owner(shell)) return false;
+            var name = new System.Text.StringBuilder(80);
+            if (GetClassName(h, name, name.Capacity) == 0) return false;
+            string n = name.ToString();
+            return n == "Progman" || n == "WorkerW" || n == "Shell_TrayWnd" || n == "Shell_SecondaryTrayWnd";
+        }
+        public static bool CoversMonitor(IntPtr h) {
+            var info = new Monitor { Size = Marshal.SizeOf(typeof(Monitor)) };
+            var origin = new Point();
+            Rect r;
+            IntPtr m = MonitorFromWindow(h, 0);
+            if (m == IntPtr.Zero || !GetMonitorInfo(m, ref info) ||
+                !GetClientRect(h, out r) || !ClientToScreen(h, ref origin)) return false;
+            // Check client pixels against the entire monitor, not its taskbar-excluding work area.
+            return Math.Abs(origin.X - info.Display.Left) <= 2 && Math.Abs(origin.Y - info.Display.Top) <= 2 &&
+                Math.Abs(origin.X + r.Right - info.Display.Right) <= 2 &&
+                Math.Abs(origin.Y + r.Bottom - info.Display.Bottom) <= 2;
+        }
     }
 }
 '@
@@ -185,6 +219,58 @@ function Show-LaunchWindow($App, $GameConfig = $null) {
     Write-LaunchLog 'Windows did not grant foreground focus. Select the window in the stream.'
 }
 
+function Confirm-TequilaPresentation($App, $Config) {
+    # Tequila creates its HWND before applying borderless mode. SetForegroundWindow
+    # can succeed on that first window while the launcher takes focus a moment later.
+    if ([IO.Path]::GetFileName($Config.Launcher) -ne 'tequila-launcher.exe' -or
+        [IO.Path]::GetFileName($Config.Game) -ne 'tequila.exe' -or
+        ![IO.Path]::IsPathRooted($Config.Game) -or $App.Path -ne $Config.Game) { return }
+    $api = Get-WindowApi
+    $stable = 0
+    $attempts = 0
+    $previous = [IntPtr]::Zero
+    for ($i = 0; $i -lt 24; $i++) {
+        Start-Sleep -Milliseconds 250
+        $App.Refresh()
+        if ($App.HasExited) { return }
+        $window = $App.MainWindowHandle
+        if ($window -ne $previous) { $stable = 0; $previous = $window }
+        if ($window -eq [IntPtr]::Zero -or $api::Owner($window) -ne $App.Id -or
+            !$api::IsWindowVisible($window) -or $api::IsIconic($window)) { $stable = 0; continue }
+        $front = $api::GetForegroundWindow()
+        if ($front -eq [IntPtr]::Zero) { $stable = 0; continue }
+        $full = $api::CoversMonitor($window)
+        if ($front -eq $window) {
+            if ($full) { $stable++ } else { $stable = 0 }
+            if ($stable -ge 4 -and $i -ge 5) {
+                Write-LaunchLog "Verified full-screen client and foreground PID $($App.Id), retries=$attempts."
+                return
+            }
+            continue
+        }
+        $stable = 0
+        # Leave unrelated foreground applications and game dialogs alone.
+        $menu = Find-RunningApp $Config.Launcher
+        $ownMenu = $menu -and $api::Owner($front) -eq $menu.Id -and
+            ($api::IsIconic($front) -or (Get-LauncherHandle $menu) -eq $front)
+        if (!$ownMenu -and !$api::IsDesktop($front)) {
+            Write-LaunchLog "Another window has focus. Leaving it in place; fullscreen=$full."
+            return
+        }
+        if (!$full -or $i -lt 2 -or $attempts -ge 2 -or ($attempts -eq 1 -and $i -lt 8)) { continue }
+        if ($App.HasExited -or $api::Owner($window) -ne $App.Id -or
+            $api::GetForegroundWindow() -ne $front -or $api::IsIconic($window)) { return }
+        $attempts++
+        [void]$api::SetForegroundWindow($window)
+        if ($ownMenu -and $api::GetForegroundWindow() -eq $front) {
+            if (!(Hide-CoveringLauncher $api $App $window $Config)) {
+                [void](Restore-GameFocus $api $App $window $Config)
+            }
+        }
+    }
+    Write-LaunchLog "Full-screen foreground not confirmed for PID $($App.Id); fullscreen=$full retries=$attempts."
+}
+
 function Find-PlayButton($Launcher, $Config) {
     # Only search descendants of the verified launcher window. No coordinates or global keys.
     $handle = Get-LauncherHandle $Launcher
@@ -242,7 +328,10 @@ function Invoke-LaunchRequest($Config) {
     $game = Find-RunningApp $Config.Game
     if ($game) {
         Write-LaunchLog "Reuse game PID $($game.Id)."
-        if (!$DryRun) { Show-LaunchWindow $game $Config }
+        if (!$DryRun) {
+            Show-LaunchWindow $game $Config
+            Confirm-TequilaPresentation $game $Config
+        }
         return
     }
 
@@ -267,6 +356,7 @@ function Invoke-LaunchRequest($Config) {
             if ($game.MainWindowHandle -ne [IntPtr]::Zero) {
                 Show-LaunchWindow $game $Config
                 Write-LaunchLog "Game window ready PID $($game.Id)."
+                Confirm-TequilaPresentation $game $Config
                 return
             }
         } elseif (!$pressed) {

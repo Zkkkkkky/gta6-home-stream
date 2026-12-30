@@ -26,6 +26,10 @@ DEFAULT_NOTE = "配对后手机可看到并操作整个桌面，请仅允许自�
 
 def panel_error(error):
     if isinstance(error, FileNotFoundError):
+        if error.filename and Path(error.filename) == host.BIN / "sunshine.exe":
+            if Path(error.filename).is_file():
+                return "Windows 未能启动 Sunshine，配对列表暂时不可用。"
+            return "找不到 sunshine.exe，请检查串流服务安装目录。"
         name = Path(error.filename).name if error.filename else "启动所需文件"
         return f"找不到 {name}，请检查安装目录。"
     return str(error)[:160] or "无法连接本机串流服务。"
@@ -33,7 +37,8 @@ def panel_error(error):
 
 def record_status(online, pending_count, paired_count, error=None):
     # No PIN, device IDs, passwords, server responses or local variables in diagnostics.
-    info = dict(pid=os.getpid(), online=online, pending=pending_count, paired=paired_count)
+    info = dict(pid=os.getpid(), online=online, pending=pending_count,
+                paired=paired_count if online else None)
     if error is not None:
         info.update(error=type(error).__name__,
                     filename=str(getattr(error, "filename", "") or ""),
@@ -116,7 +121,7 @@ class Panel:
         ttk.Button(row, text="更换启动器", command=self.edit).pack(side="right", ipady=3)
         row = tk.Frame(body, bg=PAPER)
         row.pack(fill="x", pady=(14, 0))
-        self.devices = ttk.Button(row, text="已配对设备", command=self.manage)
+        self.devices = ttk.Button(row, text="设备读取中", command=self.manage, state="disabled")
         self.devices.pack(side="left", ipady=2)
         ttk.Button(row, text="异地串流", command=self.remote_settings).pack(side="left", padx=(8, 0), ipady=2)
         ttk.Button(row, text="查看说明", command=lambda: os.startfile(host.ROOT / "使用说明.txt")).pack(side="left", padx=8, ipady=2)
@@ -125,7 +130,8 @@ class Panel:
         self.path_label = label(body, "正在读取异地串流状态…", GREY, 9, True)
         self.path_label.config(wraplength=max(395, self.ip.winfo_reqwidth() * 3))
         self.path_label.pack(anchor="w", pady=(11, 0))
-        label(body, "关闭面板后仍可串流。停止服务请右键托盘的 Sunshine 图标。", GREY, 9).pack(anchor="w", pady=(4, 0))
+        backend = "Vibepollo" if host.vibepollo() else "Sunshine"
+        label(body, f"关闭面板后仍可串流。停止服务请右键托盘的 {backend} 图标。", GREY, 9).pack(anchor="w", pady=(4, 0))
         self.refresh_profile()
         root.update_idletasks()
         root.geometry("+%d+%d" % (max(0, (root.winfo_screenwidth()-root.winfo_reqwidth())//2),
@@ -230,6 +236,22 @@ class Panel:
         if not self.online and not self.busy:
             self.poll(start=True)
 
+    def wait_for_service(self):
+        # After a failed launch, notice a service started separately. Do not
+        # keep starting processes while the service stays down.
+        if self.online or self.busy:
+            return
+
+        def probe():
+            try:
+                ready = host.running()
+            except OSError:
+                ready = False
+            self.queue.put(self.retry_start if ready else
+                           lambda: self.root.after(6000, self.wait_for_service))
+
+        threading.Thread(target=probe, daemon=True).start()
+
     def process(self):
         try:
             result = self.queue.get_nowait()
@@ -251,12 +273,15 @@ class Panel:
             self.address, self.requests, self.clients = result
             if not was_online:
                 self.note.config(text=DEFAULT_NOTE, fg=GREY)
-            self.status.config(text="●  家庭网在线" if self.address else "未连接家庭网", fg="#7ce3ce")
+            online_text = "●  家庭网在线 · PS5" if host.vibepollo() else "●  家庭网在线"
+            self.status.config(text=online_text if self.address else "未连接家庭网", fg="#7ce3ce")
             self.ip.config(text=self.address or "请检查家庭网线")
-            self.devices.config(text=f"已配对设备  {len(self.clients)}")
+            self.devices.config(text=f"已配对设备  {len(self.clients)}", state="normal")
             self.action.config(text="断开串流", command=self.disconnect)
         else:
             self.requests, self.clients = [], []
+            saved = host.saved_device_count()
+            self.devices.config(text=f"离线 · 已保存 {saved} 台" if saved else "设备未读取", state="disabled")
             self.status.config(text="未连接", fg="#ffcc98")
             self.ip.config(text=host.home_ip() or "未连接家庭网")
             message = panel_error(result)
@@ -266,6 +291,8 @@ class Panel:
                 message += " 正在自动重试…"
             else:
                 message += " 请点「重新连接」。"
+                if isinstance(result, FileNotFoundError):
+                    self.root.after(6000, self.wait_for_service)
             self.note.config(text=message, fg="#ad3819")
             self.action.config(text="重新连接", command=self.restart)
         current = (self.online, len(self.requests), len(self.clients))
@@ -277,21 +304,28 @@ class Panel:
                 self.note.config(text="上一次请求已结束。请在手机点「配对电脑」，输入新显示的四位码。", fg=GREY)
         if self.requests and self.requests != old_requests and not self.pairing:
             self.note.config(text=DEFAULT_NOTE, fg=GREY)
-        if len(self.requests) == 1:
+        if self.online and host.vibepollo():
+            self.request.config(text="已配对的手机可直接开始。新配对请先核对托盘通知和手机四位码。", fg=GREY)
+            self.accept.config(state="disabled" if self.pairing else "normal", bg=BLUE)
+        elif len(self.requests) == 1:
             req = self.requests[0]
             self.request.config(text=f"待配对   {req['address']}    {req['name'][:22]}", fg=BLUE)
             can_pair = not self.pairing and req["id"] != self.submitted
             self.accept.config(state="normal" if can_pair else "disabled", bg=BLUE)
         else:
-            self.request.config(text="有多个请求，请每次只连接一部手机。" if self.requests else "等待手机发来配对请求", fg=GREY)
+            self.request.config(text="串流服务未连接，暂时无法读取配对列表。" if not self.online else
+                                "有多个请求，请每次只连接一部手机。" if self.requests else "等待手机发来配对请求", fg=GREY)
             self.accept.config(state="disabled", bg="#e1e7ef")
         self.root.after(1400, self.poll)
         self.root.after(125, self.process)
 
     def approve(self):
-        if self.pairing or len(self.requests) != 1 or self.requests[0]["id"] == self.submitted:
+        manual = host.vibepollo()
+        if self.pairing or not self.online:
             return
-        item = self.requests[0]
+        if not manual and (len(self.requests) != 1 or self.requests[0]["id"] == self.submitted):
+            return
+        item = None if manual else self.requests[0]
         pin = self.pin.get().strip()
         if not re.fullmatch("[0-9]{4}", pin):
             self.note.config(text="请输入手机上显示的四位数字。", fg="#ad3819")
@@ -303,11 +337,18 @@ class Panel:
         def done(error):
             self.pairing = False
             if error:
-                self.note.config(text="请先核对手机上的连接状态，再尝试重新配对。", fg="#ad3819")
+                message = "请先核对手机上的连接状态，再尝试重新配对。"
+                if manual and isinstance(error, RuntimeError):
+                    message = str(error)
+                self.note.config(text=message, fg="#ad3819")
                 return
-            self.submitted = item["id"]
-            self.note.config(text="已提交配对码。配对成功后，手机会自动进入游戏。", fg=BLUE)
-        self.submit(lambda: host.pair(pin, item["id"], "手机 · " + item["address"]), done)
+            self.submitted = None if manual else item["id"]
+            self.note.config(text="配对成功后，请在手机上点「开始游戏」。", fg=BLUE)
+        if manual:
+            import vibepollo_pair
+            self.submit(lambda: vibepollo_pair.pair(host.api, pin), done)
+        else:
+            self.submit(lambda: host.pair(pin, item["id"], "手机 · " + item["address"]), done)
 
     def disconnect(self):
         if messagebox.askokcancel("断开串流", "断开当前手机连接并结束本次串流？游戏会继续运行。", parent=self.root):
@@ -319,6 +360,8 @@ class Panel:
             self.submit(lambda: host.api("apps/close", {}), done)
 
     def manage(self):
+        if not self.online:
+            return
         if not self.clients:
             messagebox.showinfo("已配对设备", "目前没有已配对的手机。", parent=self.root)
             return
@@ -329,6 +372,9 @@ class Panel:
         dialog.grab_set()
 
         def remove(client):
+            if not self.online or not any(c["uuid"] == client["uuid"] for c in self.clients):
+                dialog.destroy()
+                return
             if messagebox.askyesno("取消配对", "取消此设备的访问权限？下次连接需要重新配对。", parent=dialog):
                 try:
                     if not host.api("clients/unpair", {"uuid": client["uuid"]})["status"]:

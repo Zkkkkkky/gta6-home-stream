@@ -13,6 +13,7 @@ import ssl
 import subprocess
 import sys
 import time
+import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
 RUNTIME = ROOT / "runtime"
@@ -25,21 +26,45 @@ APP = "GTA6"
 POWERSHELL = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
 
 
+def vibepollo():
+    # Only the verified, migrated copy carries this marker. Existing Sunshine
+    # installations must keep their configuration and authentication flow.
+    marker = CONFIG / "home-vibepollo"
+    return marker.is_file() and marker.read_text("ascii").strip() == "2.18.9"
+
+
 def app_settings():
     def command(script):
         return subprocess.list2cmdline([str(POWERSHELL), "-NoProfile", "-NonInteractive",
                   "-ExecutionPolicy", "RemoteSigned", "-WindowStyle", "Hidden", "-File",
                   str(ROOT / "scripts" / script)])
-    return {"name": APP, "working-dir": str(BIN), "image-path": "box.png",
+    settings = {"name": APP, "working-dir": str(BIN), "image-path": "box.png",
             "detached": [command("Start-Vodka.ps1")], "cmd": command("Watch-Game.ps1"),
             "wait-all": False, "auto-detach": False}
+    if vibepollo():
+        settings.update({"uuid": str(uuid.uuid5(uuid.NAMESPACE_URL, "cn.home.streamgateway/GTA6")),
+                         "allow-client-commands": False, "virtual-display": False, "elevated": False})
+    return settings
+
+
+def app_catalog():
+    data = {"env": {}, "apps": [app_settings()]}
+    if vibepollo():
+        # Without these two opt-outs the host adds new system apps at startup.
+        data["version"] = 2
+        data["removed-system-apps"] = {
+            key: {"name": "Remote " + key.title(), "image-path": f"remote-session/remote-{key}.png",
+                  "uuid": "9a1c5a25-58fe-40e0-b9aa-7d3f0000000" + suffix}
+            for key, suffix in (("input", "6"), ("monitor", "5"))
+        }
+    return data
 
 
 def write_config():
     CONFIG.mkdir(parents=True, exist_ok=True)
-    data = {"env": {}, "apps": [app_settings()]}
-    (CONFIG / "apps.json").write_text(json.dumps(data, ensure_ascii=False, indent=2), "utf-8")
-    (CONFIG / "sunshine.conf").write_bytes((ROOT / "scripts/sunshine.conf").read_bytes())
+    (CONFIG / "apps.json").write_text(json.dumps(app_catalog(), ensure_ascii=False, indent=2), "utf-8")
+    profile = "vibepollo.conf" if vibepollo() else "sunshine.conf"
+    (CONFIG / "sunshine.conf").write_bytes((ROOT / "scripts" / profile).read_bytes())
 
 
 def dpapi(value, protect):
@@ -59,6 +84,12 @@ def dpapi(value, protect):
 
 
 def api(endpoint, payload=None, *, setup=False, method=None):
+    if vibepollo():
+        if setup or not LOGIN.is_file():
+            raise RuntimeError("缺少已迁移的本机管理账号，请恢复原主机")
+        import vibepollo_api
+        return vibepollo_api.api(CERT, lambda: dpapi(LOGIN.read_bytes(), False),
+                                 endpoint, payload, method=method)
     # Trust only this portable instance's certificate, even if another process owns the port.
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
     ctx.check_hostname = False
@@ -95,6 +126,18 @@ def running():
     with socket.socket() as s:
         s.settimeout(.4)
         return s.connect_ex(("127.0.0.1", 47990)) == 0
+
+
+def saved_device_count():
+    """Offline hint only. Never use a disk snapshot to authorize or revoke a client."""
+    try:
+        state = json.loads((CONFIG / "sunshine_state.json").read_text("utf-8-sig"))
+        devices = state["root"]["named_devices"]
+        if isinstance(devices, list) and all(isinstance(d, dict) and d.get("uuid") for d in devices):
+            return len(devices)
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return None
 
 
 def start_updates():
@@ -135,6 +178,10 @@ def start_updates():
 
 
 def start():
+    if (BIN.parent / "home-switching").exists():
+        raise RuntimeError("正在切换串流主机，稍后请重新连接")
+    if vibepollo() and (not LOGIN.is_file() or not CERT.is_file() or saved_device_count() is None):
+        raise RuntimeError("串流主机迁移文件不完整，请恢复原主机")
     if not home_ip():
         raise RuntimeError("未找到 192.168.1.x 家庭网卡")
     check = subprocess.run([str(POWERSHELL), "-NoProfile", "-NonInteractive", "-ExecutionPolicy",
@@ -143,11 +190,21 @@ def start():
     if check.returncode:
         raise RuntimeError("请检查有线家庭网及专用防火墙规则")
     if not running():
+        # Check before creating any config files. Never initialize an empty
+        # directory if the installation is not visible to this Windows session.
+        exe = BIN / "sunshine.exe"
+        if not exe.is_file():
+            raise FileNotFoundError(2, "找不到串流服务程序", str(exe))
         write_config()
         with (CONFIG / "boot.log").open("wb") as log:
-            proc = subprocess.Popen([BIN / "sunshine.exe", "config/sunshine.conf"], cwd=BIN,
-                                    creationflags=subprocess.CREATE_NO_WINDOW, stdout=log,
-                                    stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
+            try:
+                proc = subprocess.Popen([str(exe), "config/sunshine.conf"], executable=str(exe), cwd=BIN,
+                                        creationflags=subprocess.CREATE_NO_WINDOW, stdout=log,
+                                        stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
+            except FileNotFoundError as exc:
+                # CreateProcess usually leaves filename unset even with an explicit path.
+                exc.filename = str(exe)
+                raise
         for _ in range(360):
             if proc.poll() is not None:
                 raise RuntimeError("启动失败，请查看 Sunshine 日志")
@@ -188,6 +245,9 @@ def home_ip():
 
 
 def pending(loopback=False):
+    if vibepollo():
+        # There is no list or cancel operation in this host's PIN API.
+        return []
     candidates = []
     for item in api("pin").get("pairings", []):
         addr = ipaddress.ip_address(item["address"])
@@ -224,6 +284,9 @@ def pair(pin, request_id, name, *, loopback=False):
 
 
 def pair_local(pin, name):
+    if vibepollo():
+        from vibepollo_pair import pair as pair_manual
+        return pair_manual(api, pin, loopback=True)
     for _ in range(50):
         requests = pending(True)
         if len(requests) == 1:

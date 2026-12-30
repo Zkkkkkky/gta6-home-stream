@@ -262,11 +262,19 @@ def _tailnet(route):
     return route and all(ip.startswith("100.") and 64 <= int(ip.split(".")[1]) <= 127 for ip in route)
 
 
-def watch(owner, offset):
+def _log_path(home, filename):
+    if filename == "sunshine.log":
+        return home / "config" / filename
+    if re.fullmatch(r"sunshine-[0-9]{8}-[0-9]{6}-[0-9]{3}\.log", filename):
+        return home / "config/logs" / filename
+    raise ValueError("Unexpected host log filename")
+
+
+def watch(owner, offset, filename="sunshine.log"):
     pid, initial = _tcp()
     home = Path(os.environ["LOCALAPPDATA"]) / "GTA6Home/Sunshine"
     processes = _Processes(owner, pid, home / "sunshine.exe")
-    log = _Log(home / "config/sunshine.log", offset)
+    log = _Log(_log_path(home, filename), offset)
     session = _Session(pid, initial)
     badge = sampling = None
     start = next_tcp = time.monotonic()
@@ -316,7 +324,7 @@ def watch(owner, offset):
 
 if __name__ == "__main__" and os.environ.get("SUNSHINE_APP_NAME") == "GTA6":
     try:
-        if len(sys.argv) == 3 and int(sys.argv[1]) == os.getppid():
-            watch(os.getppid(), int(sys.argv[2]))
+        if len(sys.argv) in (3, 4) and int(sys.argv[1]) == os.getppid():
+            watch(os.getppid(), int(sys.argv[2]), *sys.argv[3:])
     except (OSError, ValueError, KeyError):
         pass  # Never interfere with the game on unavailable or ambiguous evidence.
