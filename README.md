@@ -1,5 +1,9 @@
 # GTA6 家庭串流
 
+**[下载 Android 正式版 2.7.4（APK，21.9 MB）](https://github.com/Zkkkkkky/gta6-home-stream/releases/download/v2.7.4/GTA6-Home-2.7.4.apk)**　[版本说明与校验值](https://github.com/Zkkkkkky/gta6-home-stream/releases/tag/v2.7.4)
+
+需要 Android 11 或更高版本和一台能运行游戏的 Windows 电脑。第一次使用请在家中 Wi-Fi 下配对。手机无需另装 Moonlight，游戏和启动器请在电脑上自行准备。
+
 **[第一次使用，先看这里](使用说明书.md)**　[手机竖屏速查表（PDF）](output/pdf/手机串流速查.pdf)
 
 已有电脑面板，从[在家玩要准备什么](使用说明书.md#在家玩要准备什么)开始。新电脑看[首次安装](使用说明书.md#给新电脑安装串流服务)。在家已配对，直接看[异地串流](使用说明书.md#异地串流)。
@@ -12,16 +16,18 @@
 
 不用手柄也能玩。点画面顶部偏右的双滑杆按钮，可以调整清晰度或隐藏右上角的帧率和延迟。
 
+如果这个项目让你在手机上玩得开心，欢迎点一下仓库右上角的 **⭐ Star**，给我一点继续改进串流体验的鼓励。谢谢！
+
 更多实机截图 · [异地连接检测](#首次连接) · [游戏内控制面板](#250-游戏内控制面板)
 
-说明书对应 2.7.4 正式版。当前分支还包含 `2.7.5-local` 的 80 FPS 选项，仅供本地验证。构建该版本时用 `-StageOnly`，保留家庭网已发布的正式版。电脑面板「查看说明」可打开[离线文字版](使用说明.txt)。
+说明书对应 [2.7.4 正式版源码](https://github.com/Zkkkkkky/gta6-home-stream/tree/v2.7.4)。`main` 上的 `2.7.5-local` 包含 80 FPS 选项，仅供本地验证。构建该测试版时用 `-StageOnly`，保留家庭网已发布的正式版。电脑面板「查看说明」可打开[离线文字版](使用说明.txt)。
 
 ## 在新电脑上使用
 
 1. 确认电脑已安装游戏和启动器，具备适用的 NVIDIA 显卡与驱动。当前配置使用 NVENC 和 `192.168.1.0/24` 家庭网段。安装 PowerShell 7 和带 Tk 的 Python，确保能从命令行调用 `pythonw.exe`。
 2. 在项目根目录以管理员权限运行 `pwsh -NoProfile -File .\scripts\Install.ps1`。脚本下载并核对 Sunshine 便携版，配置局域网防火墙规则并创建桌面快捷方式。
 3. 打开「GTA6 家庭串流」，点「更换启动器」选择实际 EXE 并保存。也可以参考 [launcher.example.json](launcher.example.json) 在根目录创建自己的 `launcher.json`，修改其中的示例路径。进程跟踪测试也需要这份本机配置和有效的启动器路径。
-4. 将项目维护者提供的正式 APK 安装到 Android 11 或更高版本的手机，连上家庭 Wi-Fi，核对面板上的电脑地址并完成首次配对。仓库不附带 APK。需要自行构建的维护者请看[安卓构建与发布说明](source/README.md)。
+4. 在手机上[下载正式版 APK](https://github.com/Zkkkkkky/gta6-home-stream/releases/download/v2.7.4/GTA6-Home-2.7.4.apk)，打开下载的文件并点「安装」。连上家庭 Wi-Fi，核对电脑面板上的地址并完成首次配对。使用异地串流时，请填自己电脑的 Tailscale 地址。需要自行构建时请看[安卓构建与发布说明](source/README.md)。
 
 2.2 起，在「家中 Wi-Fi」模式从桌面打开应用时会检查家庭电脑发布的更新，首页也可手动检查。2.0 和 2.1 用户需先手动覆盖安装一次。
 
@@ -114,6 +120,6 @@ Android 12 以上手机用蓝牙连接一只 DualSense，点首页「PS5 蓝牙�
 
 ## 本地数据与许可
 
-游戏和启动器需自行准备。运行数据、私有配置、录屏、签名密钥和生成的安装包都留在本机。更换构建环境前妥善备份原签名身份，单靠克隆仓库无法签出能覆盖既有安装的新版。配对后的设备可以操作电脑桌面，请仅授权可信设备。
+运行数据、私有配置、录屏和签名密钥都留在本机。公开版 APK 在 [GitHub Releases](https://github.com/Zkkkkkky/gta6-home-stream/releases/latest) 单独提供，不预填异地电脑地址。更换构建环境前妥善备份原签名身份，单靠克隆仓库无法签出能覆盖既有安装的新版。配对后的设备可以操作电脑桌面，请仅授权可信设备。
 
 Android 客户端按 [GPLv3](android/LICENSE) 提供，第三方组件和相应许可见[开源声明](android/NOTICE.txt)。

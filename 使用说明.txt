@@ -31,6 +31,8 @@ GTA6 家庭串流  ｜  电脑与安卓手机使用说明
 第二步　安装手机应用，已有新版可跳过
 
 任选一种方式拿到安装包。
+• 手机打开 https://github.com/Zkkkkkky/gta6-home-stream/releases/latest
+  展开「Assets」，点文件名以 .apk 结尾的安装包。「Source code」是源码。
 • 电脑面板点「安卓安装包」。把打开的文件夹里的 GTA6-Home.apk 复制到手机。
 • 有家庭管家访问权限时，打开「公共中转站」，下载文件名带版本号的 GTA6-Home 正式版 APK。
 
@@ -264,7 +266,7 @@ PS5 自适应扳机可选测试（Android 12 及以上）
 □ 新电脑默认装 Sunshine，屏幕按键和手柄依赖 ViGEmBus 虚拟手柄驱动，按 Xbox 360 模式工作。
   请单独准备该驱动。安装脚本不会安装驱动。已经配置好 Vibepollo 和 VHF 的电脑可跳过这一步。
 □ 完整项目文件夹里应能看到 scripts、mobile 和 README.md。先完整解压到自己可写的固定位置。
-  Git 仓库不带成品 APK。请另取可信的正式安装包。普通用户拿到 APK 后无需安装安卓开发工具。
+  手机安装包从第 1 节的 GitHub 发布页单独下载，无需安装安卓开发工具。
 
 安装步骤
 
