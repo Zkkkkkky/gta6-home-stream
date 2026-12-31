@@ -60,6 +60,7 @@ class Panel:
         self.requests = []
         self.clients = []
         self.online = False
+        self.dedicated = False
         self.test = test
         self.retries = 0
         self.watch = PairingWatch()
@@ -212,6 +213,7 @@ class Panel:
             try:
                 if start:
                     host.start()
+                    self.dedicated = bool(host.vibepollo() and host.game_display())
                 requests = host.pending()
                 if allow_cleanup and not self.pairing:
                     requests = host.release_disconnected(self.watch, requests)
@@ -273,7 +275,9 @@ class Panel:
             self.address, self.requests, self.clients = result
             if not was_online:
                 self.note.config(text=DEFAULT_NOTE, fg=GREY)
-            online_text = "●  家庭网在线 · PS5" if host.vibepollo() else "●  家庭网在线"
+            online_text = "●  独立屏" if self.dedicated else "●  家庭网在线"
+            if host.vibepollo():
+                online_text += " · Xbox / PS5 自动"
             self.status.config(text=online_text if self.address else "未连接家庭网", fg="#7ce3ce")
             self.ip.config(text=self.address or "请检查家庭网线")
             self.devices.config(text=f"已配对设备  {len(self.clients)}", state="normal")

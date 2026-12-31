@@ -4,6 +4,14 @@
 
 2.7.0 从加密串流的控制通道接收自适应扳机效果。`android/patch_triggers.py` 和 `android/native_stats.py` 生成原生回调，`android/patch_gamepad.py` 将手柄槽位绑定到实际设备，`StreamTriggers`、`TriggerStream` 和 `DualSenseBluetooth` 负责转发和解除。需有支持虚拟 DualSense 和扳机反馈的串流主机。普通 Xbox 360 模式下仍可使用首页独立测试。
 
+2.7.1 在 `android/patch_gamepad.py` 中接入 `TriggerRefresh`。串流就绪后先上报实体手柄。DualSense 和 Edge 上报 PS 类型，普通手柄上报 Xbox 类型，配合主机的 `gamepad = vhf` 自动选择。`android/native_stats.py` 保留切换槽位时的移除包。普通手柄按住 L2 或 R2 且 40 毫秒内没有新输入时，按槽位重发最新完整状态。新输入立即发送，松开双侧扳机、设备断开、窗口失焦或串流结束时停止补发。单独用屏幕按键或 DualSense 时不启动定时器。
+
+2.7.2 在 `ControllerHandler` 的后台任务中读取实体 DualSense 或 Edge 的 `InputDevice.getBatteryState()`，每 30 秒刷新一次。`StreamTriggers` 按设备与槽位过滤读数，`GameControls` 绘制电量图标和面板百分比。该显示独立于蓝牙扳机输出。Android 11 或未上报电量的设备显示问号。
+
+2.7.3 在游戏内悬浮开关的电池图标旁常驻显示电量百分比。数字区域为 100% 预留固定宽度，切换充电状态时保持显示。未获得读数时隐藏数字。
+
+2.7.4 在解码器直接渲染和均衡帧调度两条路径上统计成功提交的帧数。`RemoteStats` 按实际采样时长计算帧率，读取控制通道往返延迟。`GameControls` 在右上角单行显示这两项，悬浮开关和手柄电量会自动避让。隐藏性能面板不影响异地弱网检测。
+
 ## 本地归档
 
 | 文件 | 内容 |

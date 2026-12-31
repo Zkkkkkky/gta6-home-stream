@@ -6,6 +6,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'Check-GameDisplay.ps1')
 if (!$ConfigPath) { $ConfigPath = Join-Path (Split-Path $PSScriptRoot -Parent) 'launcher.json' }
 $launchLog = Join-Path (Split-Path $PSScriptRoot -Parent) 'runtime\launch.log'
 
@@ -324,13 +325,53 @@ function Start-LauncherProcess($Config) {
     Start-Process @options -WindowStyle Normal
 }
 
+function Set-StreamGameWindow($App, $Config, $Screen) {
+    if (!$Screen) {
+        Show-LaunchWindow $App $Config
+        Confirm-TequilaPresentation $App $Config
+        return
+    }
+    if (![IO.Path]::IsPathRooted($Config.Game) -or $App.Path -ne $Config.Game) {
+        throw 'Dedicated placement requires the configured game executable path.'
+    }
+    # Move as soon as the real HWND is available. The game may re-create or
+    # resize it during its first borderless transition. Never activate it here.
+    $stable=0
+    $previous=[IntPtr]::Zero
+    for ($sample=0; $sample -lt 40; $sample++) {
+        $App.Refresh()
+        if ($App.HasExited) { return }
+        $handle=$App.MainWindowHandle
+        $current=[HomeStream.GameDisplay]::Resolve($Screen.Path)
+        if ($current.Name -ne $Screen.Name) { throw 'Dedicated screen changed during startup' }
+        if ($handle -ne $previous) { $stable=0; $previous=$handle }
+        if ($handle -ne [IntPtr]::Zero -and (Get-WindowApi)::Owner($handle) -eq $App.Id) {
+            if ($current.Covers($handle)) {
+                $stable++
+                if ($stable -ge 6 -and $sample -ge 12) {
+                    Write-LaunchLog "Verified dedicated full-screen PID $($App.Id) on $($current.Name) $($current.Width)x$($current.Height) origin $($current.X),$($current.Y)."
+                    return
+                }
+            } else {
+                $stable=0
+                if ($sample % 2 -eq 0) { [void]$current.Place($handle,$App.Id,$true) }
+            }
+        } else { $stable=0 }
+        Start-Sleep -Milliseconds 200
+    }
+    throw 'Game did not cover the dedicated screen. Check borderless fullscreen.'
+}
+
 function Invoke-LaunchRequest($Config) {
+    $screen = if (!$DryRun -and $env:SUNSHINE_APP_NAME -eq 'GTA6') { Get-GameDisplay }
+    if ($screen -and ![IO.Path]::IsPathRooted($Config.Game)) {
+        throw 'Configure an absolute game path for the dedicated screen.'
+    }
     $game = Find-RunningApp $Config.Game
     if ($game) {
         Write-LaunchLog "Reuse game PID $($game.Id)."
         if (!$DryRun) {
-            Show-LaunchWindow $game $Config
-            Confirm-TequilaPresentation $game $Config
+            Set-StreamGameWindow $game $Config $screen
         }
         return
     }
@@ -354,15 +395,20 @@ function Invoke-LaunchRequest($Config) {
         if ($game) {
             $pressed = $true
             if ($game.MainWindowHandle -ne [IntPtr]::Zero) {
-                Show-LaunchWindow $game $Config
                 Write-LaunchLog "Game window ready PID $($game.Id)."
-                Confirm-TequilaPresentation $game $Config
+                Set-StreamGameWindow $game $Config $screen
                 return
             }
         } elseif (!$pressed) {
             $launcher = Find-RunningApp $Config.Launcher
             if ($launcher -and (Get-LauncherHandle $launcher) -ne [IntPtr]::Zero) {
-                if (!$shown) { Show-LaunchWindow $launcher; $shown = $true }
+                if (!$shown) {
+                    if (!$screen) { Show-LaunchWindow $launcher }
+                    elseif ($Config.Mode -eq 'focusOnly' -or $start -or (Get-WindowApi)::IsIconic((Get-LauncherHandle $launcher))) {
+                        [void]$screen.Place((Get-LauncherHandle $launcher), $launcher.Id, $false)
+                    }
+                    $shown = $true
+                }
                 if ($Config.Mode -eq 'focusOnly') {
                     Write-LaunchLog 'Launcher ready for manual Play.'
                     return

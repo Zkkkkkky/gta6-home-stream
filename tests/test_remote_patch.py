@@ -106,9 +106,17 @@ class RemotePatchTests(unittest.TestCase):
     def test_panel_overlay_integration(self):
         panel = (JAVA / "GameControls.java").read_text(encoding="utf-8")
         decoder = (self.stage / "com/limelight" / FILES[-1]).read_text(encoding="utf-8")
-        self.assertIn("private volatile boolean detailEnabled;", decoder)
-        self.assertIn("if (detailEnabled)", decoder)
-        self.assertIn("decoderRenderer.setDetailEnabled(mode == 2)", self.game)
+        self.assertEqual(decoder.count("recordRenderedFrame();"), 2)
+        self.assertNotIn("setDetailEnabled", decoder)
+        self.assertIn("prefConfig.enablePerfOverlay = false;", self.game)
+        self.assertIn("Math.min(requestedMetrics, 1)", self.game)
+        self.assertIn('getIntent().getBooleanExtra("remoteStats", true)', self.game)
+        self.assertLess(self.game.index("controls = new GameControls("), self.game.index("startRemoteStats();"))
+        self.assertIn("controls::setPerformance", self.game)
+        self.assertIn("performance.setSingleLine(true)", panel)
+        self.assertIn("Gravity.TOP | Gravity.RIGHT", panel)
+        self.assertIn('String[] names = {"隐藏", "显示"};', panel)
+        self.assertNotIn('"详细"', panel)
         self.assertIn("remoteStats.setMode(mode)", self.game)
         self.assertIn("controls.hideForPip(true)", self.game)
         self.assertIn("controls.hideForPip(false)", self.game)
@@ -133,6 +141,49 @@ class RemotePatchTests(unittest.TestCase):
         for method in ("private void stopConnection()", "public void connectionTerminated(", "protected void onDestroy()"):
             self.assertIn("homeTriggers.end()", self.game.split(method, 1)[1].split("\n    }", 1)[0])
         self.assertIn("homeTriggers.visible(false)", self.game.split("isHidingOverlays = true;", 1)[1][:160])
+
+    def test_dualsense_battery_uses_existing_worker_and_ignores_removed_contexts(self):
+        handler = (self.stage / "com/limelight/binding/input/ControllerHandler.java").read_text(encoding="utf-8")
+        panel = (JAVA / "GameControls.java").read_text(encoding="utf-8")
+        self.assertIn("homeTriggers.onBattery(controls::setBattery)", self.game)
+        self.assertIn("homeTriggers.onBattery(null)", self.game)
+        self.assertNotIn("getBatteryState()", panel)
+        self.assertEqual(handler.count("context.inputDevice.getBatteryState()"), 1)
+        report = handler.split("private void reportPadBattery(", 1)[1].split("\n    }", 1)[0]
+        for guard in ("!isDualSense(pad)", "mainThreadHandler.post(", "!pad.batteryStopped",
+                      "inputDeviceContexts.get(pad.id) == pad", "reportBattery(pad.id, pad.controllerNumber"):
+            self.assertIn(guard, report)
+        self.assertIn("pad.batteryStopped", report)
+        self.assertIn("batteryStopped = true;", handler)
+        self.assertIn("isDualSense(InputDeviceContext.this) ? 30000 : BATTERY_RECHECK_INTERVAL_MS", handler)
+        self.assertIn("reportPadBattery(context, PadBattery.UNKNOWN)", handler)
+        self.assertIn("currentBatteryStatus == BatteryState.STATUS_CHARGING", handler)
+        self.assertIn("conn.sendControllerBatteryEvent(", handler)
+
+    def test_physical_profiles_arrive_before_overlay_and_only_ordinary_triggers_refresh(self):
+        handler = (self.stage / "com/limelight/binding/input/ControllerHandler.java").read_text(encoding="utf-8")
+        started = self.game.split("connected = true;", 1)[1]
+        self.assertLess(started.index("controllerHandler.onInputReady()"), started.index("attachControls();"))
+        ready = handler.split("void onInputReady()", 1)[1].split("inputReady = true;", 1)[0]
+        self.assertIn("assignControllerNumberIfNeeded(device)", ready)
+        self.assertIn("assignControllerNumberIfNeeded(usbDeviceContexts.valueAt(i))", ready)
+        self.assertLess(handler.index("triggerRefresh.beforeArrival("), handler.index("context.sendControllerArrival()"))
+        self.assertIn("isDualSense(this) ? MoonBridge.LI_CTYPE_PS : MoonBridge.LI_CTYPE_XBOX", handler)
+        self.assertIn("MoonBridge.LI_CTYPE_XBOX, device.getSupportedButtonFlags()", handler)
+        self.assertIn("if (isPhysicalPad(context)) active &= ~(1 << context.controllerNumber)", handler)
+        packet = handler.split("void sendControllerInputPacket(", 1)[1].split("private final int REMAP_IGNORE", 1)[0]
+        self.assertLess(packet.index("!inputReady"), packet.index("assignControllerNumberIfNeeded"))
+        self.assertEqual(packet.count("physicalHeld = true;"), 2)
+        self.assertEqual(packet.count("&& !isDualSense(context)"), 2)
+        self.assertGreater(packet.index("inputMap |= defaultContext.inputMap"), packet.rindex("physicalHeld = true;"))
+        self.assertEqual(packet.count("TriggerRefresh.peak("), 6)
+        self.assertEqual(handler.count("triggerRefresh.send("), 3)
+        self.assertNotIn("conn.sendControllerInput(", handler)
+        for side in ("leftTrigger", "rightTrigger"):
+            self.assertIn(f"if (context.{side}AxisUsed) context.{side} = TriggerRefresh.axis(", handler)
+        self.assertIn("triggerRefresh.stop();", handler)
+        self.assertIn("setTriggerRefreshVisible(hasFocus && controlsActive())", self.game)
+        self.assertEqual(self.game.count("setTriggerRefreshVisible(false)"), 3)
 
     def test_exit_uses_only_the_active_stream_and_can_be_interrupted(self):
         java = shutil.which("java") or ROOT.parent / "串流项目/build/android-tools/jdk-17.0.21.1+2/bin/java.exe"

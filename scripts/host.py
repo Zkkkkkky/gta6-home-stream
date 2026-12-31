@@ -14,6 +14,7 @@ import subprocess
 import sys
 import time
 import uuid
+import display_target
 
 ROOT = Path(__file__).resolve().parents[1]
 RUNTIME = ROOT / "runtime"
@@ -33,6 +34,13 @@ def vibepollo():
     return marker.is_file() and marker.read_text("ascii").strip() == "2.18.9"
 
 
+def game_display():
+    target = display_target.read(CONFIG)
+    if target and not vibepollo():
+        raise RuntimeError("独立屏需要已配置的 Vibepollo 主机")
+    return target
+
+
 def app_settings():
     def command(script):
         return subprocess.list2cmdline([str(POWERSHELL), "-NoProfile", "-NonInteractive",
@@ -44,6 +52,10 @@ def app_settings():
     if vibepollo():
         settings.update({"uuid": str(uuid.uuid5(uuid.NAMESPACE_URL, "cn.home.streamgateway/GTA6")),
                          "allow-client-commands": False, "virtual-display": False, "elevated": False})
+    target = game_display()
+    if target:
+        settings.update({"display-output": target["device_id"], "virtual-screen": False,
+                         "prep-cmd": [{"do": command("Check-GameDisplay.ps1"), "undo": "", "elevated": False}]})
     return settings
 
 
@@ -64,7 +76,38 @@ def write_config():
     CONFIG.mkdir(parents=True, exist_ok=True)
     (CONFIG / "apps.json").write_text(json.dumps(app_catalog(), ensure_ascii=False, indent=2), "utf-8")
     profile = "vibepollo.conf" if vibepollo() else "sunshine.conf"
-    (CONFIG / "sunshine.conf").write_bytes((ROOT / "scripts" / profile).read_bytes())
+    contents = (ROOT / "scripts" / profile).read_bytes()
+    target = game_display()
+    if target:
+        contents = contents.rstrip() + ("\noutput_name = " + target["device_id"] + "\n").encode("ascii")
+    (CONFIG / "sunshine.conf").write_bytes(contents)
+
+
+def prepare_display():
+    """Find the exact extended display without changing the active host."""
+    import display_identity
+    if not vibepollo() or not running():
+        raise RuntimeError("请先启动 Vibepollo 串流主机")
+    target = display_target.bind_candidate(api("display-devices"), display_identity.enumerate_displays())
+    display_target.check_overrides(api("clients/list")["named_certs"], target)
+    return display_target.parse(json.dumps(target))
+
+
+def bind_display(binding):
+    """Opt in while stopped. Retain the live binding if a different panel is detected."""
+    from display_identity import find_virtual_display
+    if not vibepollo() or running():
+        raise RuntimeError("绑定时需要先退出 Vibepollo 主机")
+    target = display_target.parse(binding)
+    if not find_virtual_display(target["monitor_device_path"]):
+        raise RuntimeError("专用虚拟屏不可用")
+    existing = game_display()
+    if existing is not None and existing != target:
+        raise RuntimeError("检测到其他屏幕绑定，请先核对原配置")
+    if existing is None:
+        with (CONFIG / "home-display.json").open("x", encoding="ascii") as out:
+            json.dump(target, out, ensure_ascii=True)
+    write_config()
 
 
 def dpapi(value, protect):
@@ -190,6 +233,11 @@ def start():
     if check.returncode:
         raise RuntimeError("请检查有线家庭网及专用防火墙规则")
     if not running():
+        target = game_display()
+        if target:
+            from display_identity import find_virtual_display
+            if not find_virtual_display(target["monitor_device_path"]):
+                raise RuntimeError("专用虚拟屏不可用，已停止启动。请检查 Windows 扩展显示设置")
         # Check before creating any config files. Never initialize an empty
         # directory if the installation is not visible to this Windows session.
         exe = BIN / "sunshine.exe"
@@ -234,6 +282,9 @@ def start():
     apps = api("apps")["apps"]
     if len(apps) != 1 or any(apps[0].get(k) != v for k, v in app_settings().items()):
         raise RuntimeError("请退出托盘里的 Sunshine 再重新打开面板")
+    target = game_display()
+    if target:
+        display_target.check_host(api, target)
     # Pairing should remain available even if the optional update rule is missing.
     import threading
     threading.Thread(target=start_updates, name="HomeUpdates", daemon=False).start()
@@ -302,6 +353,10 @@ if __name__ == "__main__":
     if command == "start":
         start()
         print(f"{APP} ready on {home_ip()}")
+    elif command == "display-candidate":
+        print(json.dumps(prepare_display(), ensure_ascii=True))
+    elif command == "bind-display":
+        bind_display(sys.stdin.readline())
     elif command == "pair-local":
         pair_local(sys.stdin.readline().strip(), sys.argv[2])
         print("Paired")

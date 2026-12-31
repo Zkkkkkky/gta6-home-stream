@@ -14,6 +14,24 @@ sys.path.insert(0, str(ROOT / 'android'))
 import native_stats as native
 
 
+class ControllerBatching(unittest.TestCase):
+    def test_mask_change_breaks_batch_even_when_both_packets_are_neutral(self):
+        with ZipFile(native.SOURCE) as z:
+            original = z.read(native.PREFIX + 'moonlight-common-c/src/InputStream.c').decode()
+        patched = native._patch_input(original)
+        # A neutral controller removal and a new arrival can have identical buttons.
+        # Both must survive until the native sender dequeues them.
+        start = patched.index('holder = currentQueuedControllerPacket[controllerNumber];')
+        batch = patched[start:patched.index('if (!holder) {', start)]
+        self.assertIn('if (holder->packet.multiController.activeGamepadMask != LE16(activeGamepadMask) ||', batch)
+        self.assertIn('holder->packet.multiController.buttonFlags != LE16((short)buttonFlags) ||', batch)
+        self.assertIn('holder->packet.multiController.buttonFlags2 !=', batch)
+        self.assertIn('holder = NULL;', batch)
+        for unexpected in (patched, original + original):
+            with self.assertRaises(ValueError):
+                native._patch_input(unexpected)
+
+
 class VideoHooks(unittest.TestCase):
     def test_authenticated_before_observing_and_before_fec(self):
         with ZipFile(native.SOURCE) as z:

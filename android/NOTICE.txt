@@ -1,9 +1,10 @@
 GTA6 家庭串流 · Android 版
 开源组件与版权声明 / Open-source notices
-2026-12-30
+2026-12-31
 
 这是基于 Moonlight for Android v12.2 的独立修改版。Moonlight 上游团队未发布此版本。
-修改内容包括家庭与异地入口、配对与连接界面、应用内更新、启动流程、网络统计、弱网恢复、游戏内控制面板、蓝牙自适应扳机测试与游戏扳机回传、资源及打包方式。
+本机版在视频帧数设置中增加了 80 FPS 选项。
+修改内容包括家庭与异地入口、配对与连接界面、应用内更新、启动流程、网络统计、弱网恢复、游戏内控制面板、DualSense 电量显示、Xbox 与 DualSense 自动选择、手柄切换时的输入包合并规则、实体手柄扳机长按刷新、蓝牙自适应扳机测试与游戏扳机回传、资源及打包方式。
 改动保存在 android/src、android/res、AndroidManifest.xml、patch_moonlight.py 和构建脚本中。
 本 Android 组合程序依 GNU General Public License 第 3 版提供，许可全文见同目录 LICENSE。
 可按该许可使用、研究、修改和再分发。程序按原样提供，不附带任何担保。

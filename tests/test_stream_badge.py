@@ -9,6 +9,7 @@ from unittest.mock import Mock, patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import remote_dialog
 import remote_path
+import display_identity
 import stream_badge as badge
 
 
@@ -16,6 +17,11 @@ ROUTE = ("100.83.4.43", "100.83.4.44")
 LAN = ("192.168.1.14", "192.168.1.15")
 PID = 7891
 PREFIX = b"[2026-01-01 20:10:40.123]: Info: "
+VIRTUAL_PATH = r"\\?\DISPLAY#MTT1337#fixture#{00000000-0000-0000-0000-000000000001}"
+PRIMARY = dict(name=r"\\.\DISPLAY1", path="physical", adapter="Physical", hardware="PCI",
+               primary=True, x=0, y=0, width=3840, height=2160)
+EXTENDED = dict(name=r"\\.\DISPLAY4", path=VIRTUAL_PATH, adapter="Virtual Display Driver",
+                hardware=r"Root\MttVDD", primary=False, x=-1920, y=-120, width=1920, height=1080)
 
 
 def sockets(route=ROUTE, start=23456):
@@ -118,6 +124,110 @@ class TableTests(unittest.TestCase):
             tcp.append((2, 0, badge._port(48010), 0, 0, PID + 10))
             with self.assertRaises(OSError):
                 badge._tcp()
+
+
+class DisplayTests(unittest.TestCase):
+    def test_distinct_monitor_path_hardware_and_non_overlapping_bounds_required(self):
+        match = display_identity.find_virtual_display
+        self.assertEqual(match(VIRTUAL_PATH.lower(), [PRIMARY, EXTENDED]), EXTENDED)
+        for rows in ([PRIMARY], [EXTENDED], [PRIMARY, EXTENDED, EXTENDED],
+                     [PRIMARY, EXTENDED, dict(PRIMARY, name=EXTENDED["name"])],
+                     [PRIMARY, EXTENDED, dict(PRIMARY, name="alias", primary=False, x=-1920)]):
+            self.assertIsNone(match(VIRTUAL_PATH, rows))
+        for change in (dict(primary=True), dict(path=VIRTUAL_PATH + "1"), dict(adapter="Physical"),
+                       dict(hardware=r"Root\MttVDD2"), dict(x=-1919), dict(width=300), dict(height=200)):
+            self.assertIsNone(match(VIRTUAL_PATH, [PRIMARY, dict(EXTENDED, **change)]), change)
+
+    def test_mocked_windows_devices_match_monitor_by_name_not_order(self):
+        user = Mock()
+        rows = [PRIMARY, EXTENDED]
+        user.SetThreadDpiAwarenessContext.return_value = 47
+
+        def displays(dc, clip, visit, data):
+            return all(visit(handle, dc, clip, data) for handle in (1, 0))
+
+        def bounds(handle, info):
+            row = rows[handle]
+            out = info._obj
+            out.name, out.flags = row["name"], int(row["primary"])
+            out.bounds.left, out.bounds.top = row["x"], row["y"]
+            out.bounds.right = row["x"] + row["width"]
+            out.bounds.bottom = row["y"] + row["height"]
+            return True
+
+        def devices(parent, index, device, flags):
+            self.assertEqual(flags, int(parent is not None))
+            if index >= (1 if parent else 2):
+                return False
+            out = device._obj
+            out.flags = 1
+            if parent is None:
+                row = rows[index]
+                out.name, out.id, out.label = row["name"], row["hardware"], row["adapter"]
+            else:
+                out.id = next(r["path"] for r in rows if r["name"] == parent)
+            return True
+
+        user.EnumDisplayMonitors.side_effect = displays
+        user.GetMonitorInfoW.side_effect = bounds
+        user.EnumDisplayDevicesW.side_effect = devices
+        display_identity._display_api.cache_clear()
+        self.addCleanup(display_identity._display_api.cache_clear)
+        with patch.object(display_identity.ct, "WinDLL", return_value=user), \
+                patch.object(display_identity.ct, "WINFUNCTYPE", return_value=lambda f: f):
+            self.assertEqual(display_identity.enumerate_displays(), rows)
+            user.GetMonitorInfoW.side_effect = None
+            user.GetMonitorInfoW.return_value = False
+            self.assertIsNone(display_identity.find_virtual_display(VIRTUAL_PATH))
+            user.SetThreadDpiAwarenessContext.assert_called_with(47)
+
+    def test_overlay_moves_with_virtual_screen_and_hides_on_removal(self):
+        user, gdi = Mock(), Mock()
+        user.CreateWindowExW.return_value = 100
+        gdi.CreateFontW.return_value = 101
+        gdi.CreateRoundRectRgn.return_value = 102
+        moved = dict(EXTENDED, x=3840, y=240)
+        with patch.object(badge.ct, "WinDLL", side_effect=[user, gdi]), \
+                patch.object(display_identity, "enumerate_displays",
+                             side_effect=[[PRIMARY, EXTENDED], [PRIMARY, moved], OSError()]):
+            window = badge._Badge(VIRTUAL_PATH)
+            for expected in (EXTENDED, moved):
+                window.show("peer-relay")
+                x, y, width, height = user.SetWindowPos.call_args.args[2:6]
+                self.assertGreaterEqual(x, expected["x"])
+                self.assertGreaterEqual(y, expected["y"])
+                self.assertLess(x + width, expected["x"] + expected["width"])
+                self.assertLess(y + height, expected["y"] + expected["height"])
+            window.show("peer-relay")
+            self.assertIsNone(window.hwnd)
+        self.assertEqual(user.DestroyWindow.call_count, 2)
+        user.GetSystemMetrics.assert_not_called()
+        user.SetForegroundWindow.assert_not_called()
+
+    def test_invalid_config_does_not_create_a_primary_screen_badge(self):
+        with patch.object(badge, "_tcp", return_value=(PID, {})), \
+                patch.object(badge.display_target, "read", side_effect=RuntimeError()), \
+                patch.object(badge, "_Processes") as processes, patch.object(badge, "_Badge") as window, \
+                patch.dict(badge.os.environ, LOCALAPPDATA="mock"):
+            badge.watch(321, 100)
+        processes.assert_not_called()
+        window.assert_not_called()
+
+    def test_remote_session_pins_the_configured_monitor(self):
+        config = {"monitor_device_path": VIRTUAL_PATH}
+        with patch.object(badge, "_tcp", side_effect=[(PID, {}), (PID, sockets())]), \
+                patch.object(badge.display_target, "read", return_value=config) as read, \
+                patch.object(badge, "_media_open", return_value=True), \
+                patch.object(badge, "_Processes") as processes, patch.object(badge, "_Log") as log, \
+                patch.object(badge, "_Sampling") as sampling, patch.object(badge, "_Badge") as window, \
+                patch.dict(badge.os.environ, LOCALAPPDATA="mock"):
+            processes.return_value.alive.side_effect = [True, False]
+            log.return_value.events.return_value = ["connected"]
+            sampling.return_value.poll.return_value = "direct"
+            badge.watch(321, 100)
+        read.assert_called_once_with(Path("mock/GTA6Home/Sunshine/config"))
+        window.assert_called_once_with(VIRTUAL_PATH)
+        window.return_value.show.assert_called_once_with("direct")
 
 
 class SamplingTests(unittest.TestCase):

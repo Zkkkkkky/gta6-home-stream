@@ -1,4 +1,5 @@
 # Synthetic keys and processes. The only WM_CLOSE goes to our private, message-only HWND.
+param([switch]$MockOnly)
 $ErrorActionPreference = 'Stop'
 $base = Split-Path $PSScriptRoot -Parent
 $source = [IO.File]::ReadAllText((Join-Path $base 'scripts\GameExit.cs'))
@@ -12,6 +13,15 @@ public sealed class MockExitTarget : HomeStream.IExitTarget {
     public bool VisibleAndOwned { get; set; }
     public bool Connected { get; set; }
     public bool SwitchDuringCheck { get; set; }
+    public IntPtr ScreenWindow { get; set; }
+    public bool LoseDisplayDuringCheck { get; set; }
+    public bool DisplayError { get; set; }
+    public Func<IntPtr, bool> DisplayGuard() {
+        return delegate(IntPtr hwnd) {
+            if (DisplayError) throw new InvalidOperationException("display unavailable");
+            return hwnd == ScreenWindow;
+        };
+    }
     public int Requests;
     public IntPtr Last;
     public Func<IntPtr, bool> Delivery;
@@ -20,6 +30,7 @@ public sealed class MockExitTarget : HomeStream.IExitTarget {
     }
     public bool Streaming() {
         if (SwitchDuringCheck) Foreground = new IntPtr(42);
+        if (LoseDisplayDuringCheck) ScreenWindow = IntPtr.Zero;
         return Connected;
     }
     public bool PostClose(IntPtr hwnd) {
@@ -148,6 +159,51 @@ New-MockExitState
 $request = [HomeStream.ExitRequest]::new(1234, $gamePath, $gamePath)
 Assert-ExitCheck (!$request.Matches($target)) 'launcher is never closed'
 
+function New-MockDisplayExit {
+    New-MockExitState
+    $target.ScreenWindow = $target.MainWindow
+    $target.Foreground = [IntPtr]42
+    $script:request = [HomeStream.ExitRequest]::new(1234, $gamePath, $launcherPath, $target.DisplayGuard())
+}
+
+New-MockDisplayExit
+Assert-ExitCheck (!$request.Receive($target, 0x86, 1000, 1000)) 'first key only arms background exit'
+$target.Foreground = [IntPtr]77
+Assert-ExitCheck ($request.Receive($target, 0x87, 1100, 1100)) 'verified display allows background exit'
+Assert-ExitCheck ($target.Requests -eq 1 -and $target.Last -eq $target.MainWindow -and
+    $target.Foreground -eq [IntPtr]77) 'only the game receives exit without switching desktop focus'
+
+foreach ($change in @(
+    { $target.ScreenWindow = [IntPtr]42; $target.Foreground = $target.MainWindow },
+    { $target.LoseDisplayDuringCheck = $true },
+    { $target.DisplayError = $true; $target.Foreground = $target.MainWindow },
+    { $target.MainWindow = [IntPtr]11; $target.ScreenWindow = $target.MainWindow },
+    { $target.VisibleAndOwned = $false },
+    { $target.Id++ },
+    { $target.Image = $launcherPath },
+    { $target.Running = $false },
+    { $target.Connected = $false }
+)) {
+    New-MockDisplayExit
+    [void]$request.Receive($target, 0x86, 1000, 1000)
+    & $change
+    [void]$request.Receive($target, 0x87, 1100, 1100)
+    Assert-ExitCheck ($target.Requests -eq 0) "background exit state changed: $change"
+}
+New-MockDisplayExit
+$target.Foreground = $target.MainWindow
+$target.ScreenWindow = [IntPtr]::Zero
+[void]$request.Receive($target, 0x86, 1000, 1000)
+$target.ScreenWindow = $target.MainWindow
+[void]$request.Receive($target, 0x87, 1100, 1100)
+Assert-ExitCheck ($target.Requests -eq 0) 'wrong screen cannot arm even in foreground'
+New-MockDisplayExit
+$target.DisplayError = $true
+[void]$request.Receive($target, 0x86, 1000, 1000)
+$target.DisplayError = $false
+[void]$request.Receive($target, 0x87, 1100, 1100)
+Assert-ExitCheck ($target.Requests -eq 0) 'throwing display guard cannot arm'
+
 # MIB_UDPTABLE_OWNER_PID fixture. IPv4 port fields use network byte order.
 $rows = [byte[]]::new(40)
 $rows[0] = 3
@@ -182,9 +238,11 @@ Wait-TrackedGame $fake ([pscustomobject]@{ Game = $gamePath; Launcher = $launche
 $script:fromSunshine = $true
 Wait-TrackedGame $fake ([pscustomobject]@{ Game = 'tequila.exe'; Launcher = $launcherPath })
 Assert-ExitCheck ($fake.Waited -eq 2) 'ordinary waiting remains available without hotkeys'
-Assert-ExitCheck ([GameExitWindowCheck]::Verify()) 'exactly one real WM_CLOSE delivered to message-only test sink'
-foreach ($vk in 0x86, 0x87) {
-    $scan = [GameExitWindowCheck]::MapVirtualKeyW($vk, 0)
-    Assert-ExitCheck ($scan -ne 0 -and [GameExitWindowCheck]::MapVirtualKeyW($scan, 1) -eq $vk) "scan code for $vk"
+if (!$MockOnly) {
+    Assert-ExitCheck ([GameExitWindowCheck]::Verify()) 'exactly one real WM_CLOSE delivered to message-only test sink'
+    foreach ($vk in 0x86, 0x87) {
+        $scan = [GameExitWindowCheck]::MapVirtualKeyW($vk, 0)
+        Assert-ExitCheck ($scan -ne 0 -and [GameExitWindowCheck]::MapVirtualKeyW($scan, 1) -eq $vk) "scan code for $vk"
+    }
 }
 Write-Host "Game exit isolated checks passed: $checks"

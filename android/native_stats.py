@@ -113,6 +113,15 @@ Java_com_limelight_RemoteStats_packetStats(JNIEnv* env, jclass clazz) {
     return text
 
 
+def _patch_input(text):
+    """Do not merge a slot removal with the neutral state following a new arrival."""
+    before = '        if (holder->packet.multiController.buttonFlags != LE16((short)buttonFlags) ||'
+    if text.count(before) != 1:
+        raise ValueError('Unexpected controller batching logic in InputStream.c')
+    return text.replace(before, '''        if (holder->packet.multiController.activeGamepadMask != LE16(activeGamepadMask) ||
+            holder->packet.multiController.buttonFlags != LE16((short)buttonFlags) ||''')
+
+
 def _sources(core):
     with _verified(SOURCE, SOURCE_SHA) as z:
         for item in z.infolist():
@@ -121,6 +130,8 @@ def _sources(core):
                 if name.endswith(('.c', '.h', '.a', '.inc', '.mk', '.inl')):
                     _write(core, name, z.read(item))
     video = core / 'moonlight-common-c/src/VideoStream.c'
+    inputs = video.with_name('InputStream.c')
+    inputs.write_text(_patch_input(inputs.read_text(encoding='utf8')), encoding='utf8', newline='\n')
     patch_triggers.apply_native(core)
     video.write_text(_patch(video.read_text(encoding='utf8')), encoding='utf8', newline='\n')
     shutil.copyfile(Path(__file__).with_name('packet_stats.h'), video.with_name('packet_stats.h'))

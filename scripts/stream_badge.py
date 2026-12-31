@@ -9,6 +9,9 @@ import sys
 import threading
 import time
 
+import display_identity
+import display_target
+
 
 PORTS = {47998, 47999, 48000}
 LABELS = {"direct": "P2P 直连", "peer-relay": "Peer Relay 中继", "derp": "DERP 中继"}
@@ -163,10 +166,19 @@ class _Processes:
 
 class _Badge:
     """A native, translucent click-through utility window. Never activate or focus."""
-    def __init__(self):
+    def __init__(self, monitor_device_path=None):
         self.u = u = ct.WinDLL("user32.dll")
         self.g = g = ct.WinDLL("gdi32.dll")
-        u.SetProcessDPIAware()
+        self.monitor_device_path = monitor_device_path
+        if monitor_device_path is None:
+            u.SetProcessDPIAware()
+        else:
+            # This helper owns its UI thread. Use the same physical pixels as
+            # the monitor enumeration even when the desktop scales differ.
+            u.SetThreadDpiAwarenessContext.argtypes = (wt.HANDLE,)
+            u.SetThreadDpiAwarenessContext.restype = wt.HANDLE
+            if not u.SetThreadDpiAwarenessContext(-4):
+                raise OSError("Cannot verify badge coordinates")
         u.CreateWindowExW.restype = wt.HWND
         g.CreateFontW.restype = wt.HANDLE
         g.CreateRoundRectRgn.restype = wt.HANDLE
@@ -180,15 +192,24 @@ class _Badge:
 
     def show(self, kind):
         u, g = self.u, self.g
-        w, h = u.GetSystemMetrics(0), u.GetSystemMetrics(1)
-        if self.state == (kind, w, h):
+        if self.monitor_device_path is None:
+            left = top = 0
+            w, h = u.GetSystemMetrics(0), u.GetSystemMetrics(1)
+        else:
+            screen = display_identity.find_virtual_display(self.monitor_device_path)
+            if not screen:
+                self.hide()
+                return
+            left, top = screen["x"], screen["y"]
+            w, h = screen["width"], screen["height"]
+        if self.state == (kind, left, top, w, h):
             return
         self.hide()
         if kind not in LABELS or w < 640 or h < 360:
             return
         size = max(15, round(24 * min(w / 1920, h / 1080)))
         width, height = size * (10 if kind == "peer-relay" else 7), size * 2
-        x, y = w - width - size, h - height - size
+        x, y = left + w - width - size, top + h - height - size
         # NOACTIVATE | LAYERED | TOOLWINDOW | TRANSPARENT | TOPMOST.
         # WS_POPUP | SS_CENTER | SS_CENTERIMAGE | SS_NOPREFIX. Created hidden.
         ex = 0x08000000 | 0x80000 | 0x80 | 0x20 | 0x08
@@ -205,7 +226,7 @@ class _Badge:
         # Avoid inheriting a hidden first ShowWindow from the launcher.
         if not u.SetWindowPos(self.hwnd, wt.HWND(-1), x, y, width, height, 0x10 | 0x40):
             raise OSError  # SWP_NOACTIVATE | SWP_SHOWWINDOW
-        self.state = kind, w, h
+        self.state = kind, left, top, w, h
 
     def pump(self):
         message = wt.MSG()
@@ -273,6 +294,12 @@ def _log_path(home, filename):
 def watch(owner, offset, filename="sunshine.log"):
     pid, initial = _tcp()
     home = Path(os.environ["LOCALAPPDATA"]) / "GTA6Home/Sunshine"
+    # Pin the stream's target. A missing or ambiguous monitor during play
+    # must never move the overlay to the physical desktop.
+    try:
+        target = display_target.read(home / "config")
+    except (OSError, RuntimeError):
+        return
     processes = _Processes(owner, pid, home / "sunshine.exe")
     log = _Log(_log_path(home, filename), offset)
     session = _Session(pid, initial)
@@ -312,7 +339,7 @@ def watch(owner, offset, filename="sunshine.log"):
             kind = sampling.poll(now) if sampling else None
             if kind:
                 if badge is None:
-                    badge = _Badge()
+                    badge = _Badge(target["monitor_device_path"] if target else None)
                 badge.show(kind)
             elif badge:
                 badge.hide()

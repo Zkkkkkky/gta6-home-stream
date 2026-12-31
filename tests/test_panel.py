@@ -50,7 +50,10 @@ class SavedDeviceTests(unittest.TestCase):
                                 "lan_encryption_mode = 2", "wan_encryption_mode = 2"):
                     self.assertIn(setting, config)
                 if enabled:
-                    self.assertIn("gamepad = vhf_ds5", config)
+                    self.assertEqual([line for line in config.splitlines() if line.startswith("gamepad =")],
+                                     ["gamepad = vhf"])
+                    self.assertIn("motion_as_ds4 = disabled", config)
+                    self.assertIn("touchpad_as_ds4 = disabled", config)
                     self.assertNotIn("vigembus", config)
                     self.assertFalse(data["apps"][0]["allow-client-commands"])
                     self.assertEqual(set(data["removed-system-apps"]), {"monitor", "input"})
@@ -127,7 +130,7 @@ class PanelTests(unittest.TestCase):
     def test_vibepollo_pairing_needs_manual_submit(self):
         self.server.vibepollo.return_value = True
         self.receive()
-        self.assertIn("PS5", self.ui.status.options["text"])
+        self.assertIn("Xbox / PS5 自动", self.ui.status.options["text"])
         self.assertIn("托盘", self.ui.request.options["text"])
         self.assertEqual(self.ui.accept.options["state"], "normal")
         self.ui.pin.get.return_value = "123"

@@ -5,12 +5,22 @@ def apply(java, modify):
     renderer = "binding/video/MediaCodecDecoderRenderer.java"
     if not (java / renderer).is_file():
         raise ValueError("Missing staged Moonlight video decoder")
+    # Direct rendering and balanced frame pacing submit frames on different threads.
+    modify(renderer, [
+        ("activeWindowVideoStats.totalFramesRendered++;", "recordRenderedFrame();"),
+    ], expected_count=2)
     modify(renderer, [
         ("private PerfOverlayListener perfListener;", """private PerfOverlayListener perfListener;
     private volatile com.limelight.RemoteStats remoteStats;
 
     public void setRemoteStats(com.limelight.RemoteStats stats) {
         remoteStats = stats;
+    }
+
+    private void recordRenderedFrame() {
+        activeWindowVideoStats.totalFramesRendered++;
+        com.limelight.RemoteStats meter = remoteStats;
+        if (meter != null) meter.recordRendered();
     }"""),
         ("if (lastFrameNumber == 0) {", """com.limelight.RemoteStats meter = remoteStats;
         if (meter != null) {
@@ -23,37 +33,22 @@ def apply(java, modify):
         ("private TextView performanceOverlayView;", """private TextView performanceOverlayView;
     private RemoteStats remoteStats;
 
-    private void showRemoteNotice(String text) {
-        if (remoteStats != null) remoteStats.setNotice(text);
+    private void startRemoteStats() {
+        remoteStats = new RemoteStats(homeMetrics != 0, quality != null ? this::onRemoteSample : null,
+                controls::setPerformance);
+        remoteStats.start();
+        decoderRenderer.setRemoteStats(remoteStats);
     }
 
     private void stopRemoteStats() {
         if (remoteStats != null) {
             decoderRenderer.setRemoteStats(null);
             remoteStats.stop();
+            remoteStats = null;
         }
     }"""),
-        ("// Don't stream HDR if the decoder can't support it",
-         """if (HomeStream.isRemoteAddress(getIntent().getStringExtra(EXTRA_HOST))) {
-            remoteStats = new RemoteStats((FrameLayout) streamView.getParent(), performanceOverlayView,
-                    notificationOverlayView, getIntent().getBooleanExtra("remoteStats", true), this::onRemoteSample);
-        }
-
-        // Don't stream HDR if the decoder can't support it"""),
-        ("connected = true;", """connected = true;
-                if (remoteStats != null && !isFinishing() && !isDestroyed()) {
-                    remoteStats.start();
-                    decoderRenderer.setRemoteStats(remoteStats);
-                }"""),
         ("private void stopConnection() {", """private void stopConnection() {
         stopRemoteStats();"""),
         ("super.onDestroy();", """stopRemoteStats();
-        remoteStats = null;
         super.onDestroy();"""),
-        ("isHidingOverlays = true;", """isHidingOverlays = true;
-                if (remoteStats != null) remoteStats.setHidden(true);"""),
-        ("isHidingOverlays = false;", """isHidingOverlays = false;
-                if (remoteStats != null) remoteStats.setHidden(false);"""),
-        ("performanceOverlayView.setText(text);", """if (remoteStats != null) remoteStats.setPerformanceReport(text);
-                else performanceOverlayView.setText(text);"""),
     ])

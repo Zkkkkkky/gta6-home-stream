@@ -2,14 +2,6 @@
 
 
 def apply(java, modify):
-    modify("binding/video/MediaCodecDecoderRenderer.java", [
-        ("private PerfOverlayListener perfListener;", """private PerfOverlayListener perfListener;
-    private volatile boolean detailEnabled;
-    public void setDetailEnabled(boolean enabled) { detailEnabled = enabled; }"""),
-        ("this.prefs = prefs;", """this.prefs = prefs;
-        detailEnabled = prefs.enablePerfOverlay;"""),
-        ("if (prefs.enablePerfOverlay) {", "if (detailEnabled) {"),
-    ])
     modify("Game.java", [
         ("private boolean homeForeground;", """private boolean homeForeground;
     private GameControls controls;
@@ -24,15 +16,16 @@ def apply(java, modify):
 
     private void attachControls() {
         if (controls != null) return;
-        performanceOverlayView.setTextSize(11);
+        // Leave the top-right corner free even when Moonlight warns of a slow link.
+        FrameLayout.LayoutParams warning = (FrameLayout.LayoutParams) notificationOverlayView.getLayoutParams();
+        warning.gravity = android.view.Gravity.BOTTOM | android.view.Gravity.CENTER_HORIZONTAL;
+        warning.bottomMargin = warning.topMargin;
+        notificationOverlayView.setLayoutParams(warning);
+        notificationOverlayView.setTextSize(12);
         controls = new GameControls((FrameLayout) streamView.getParent(), new GameControls.Host() {
             public void metrics(int mode) {
                 if (!controlsActive()) return;
                 homeMetrics = mode;
-                prefConfig.enablePerfOverlay = mode == 2;
-                decoderRenderer.setDetailEnabled(mode == 2);
-                performanceOverlayView.setText("");
-                performanceOverlayView.setVisibility(mode == 2 ? View.VISIBLE : View.GONE);
                 if (remoteStats != null) remoteStats.setMode(mode);
             }
             public boolean supports(int height) { return supportsStreamResolution(height); }
@@ -51,6 +44,7 @@ def apply(java, modify):
         }, quality != null, resolutionSaver, homeMetrics, currentStreamResolution(),
                 prefConfig.width, prefConfig.height);
         controls.hideForPip(isHidingOverlays);
+        startRemoteStats();
     }
 
     private void restorePanelInput() {
@@ -106,11 +100,11 @@ def apply(java, modify):
     }"""),
         ("// Check if the user has enabled performance stats overlay", """// This Game owns a fresh preference snapshot. Leave saved settings untouched.
         int requestedMetrics = getIntent().getIntExtra("homeMetrics", -1);
-        homeMetrics = requestedMetrics >= 0 && requestedMetrics <= 2 ? requestedMetrics
-                : prefConfig.enablePerfOverlay ? 2 : remoteStream && getIntent().getBooleanExtra("remoteStats", true) ? 1 : 0;
-        prefConfig.enablePerfOverlay = homeMetrics == 2;"""),
-        ('notificationOverlayView, getIntent().getBooleanExtra("remoteStats", true), this::onRemoteSample);',
-         'notificationOverlayView, homeMetrics != 0, this::onRemoteSample);'),
+        boolean showMetrics = prefConfig.enablePerfOverlay || (remoteStream && getIntent().getBooleanExtra("remoteStats", true));
+        // Map the old detailed mode to the same single line on resume.
+        homeMetrics = requestedMetrics >= 0 && requestedMetrics <= 2 ? Math.min(requestedMetrics, 1)
+                : (showMetrics ? 1 : 0);
+        prefConfig.enablePerfOverlay = false;"""),
         ('new android.content.Intent().putExtra("remoteCap", nextKbps)',
          'new android.content.Intent().putExtra("homeMetrics", homeMetrics).putExtra("remoteCap", nextKbps)'),
         ("remoteStarted = android.os.SystemClock.elapsedRealtime();",
@@ -133,9 +127,6 @@ def apply(java, modify):
         detachControls();"""),
         ("super.onDestroy();", """detachControls();
         super.onDestroy();"""),
-        ("if (remoteStats != null) remoteStats.setPerformanceReport(text);",
-         """if (!connected || homeMetrics != 2) return;
-                if (remoteStats != null) remoteStats.setPerformanceReport(text);"""),
         ("if (!connected || !canRecover()) return;",
          "if (!connected || !canRecover() || quitRequested) return;"),
         ("if (lower > 0 && allowed && now - remoteStarted >= 10000)",

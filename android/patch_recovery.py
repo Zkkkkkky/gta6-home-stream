@@ -103,9 +103,8 @@ def apply(java, modify):
         boolean allowed = now >= getIntent().getLongExtra("remoteAllowChangeAt", 0);
         if (lower > 0 && allowed && now - remoteStarted >= 10000) {
             returnToHost(RemoteRecovery.ADAPT, lower);
-        } else {
-            showRemoteNotice(!quality.warning() ? "" : allowed && quality.bitrate() > 2000
-                    ? "网络持续拥堵时将降码率并接回游戏" : "网络拥堵");
+        } else if (controls != null) {
+            controls.setCongested(quality.warning());
         }
     }
 

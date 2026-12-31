@@ -201,6 +201,26 @@ modify("utils/Dialog.java", [
 ])
 modify("preferences/StreamSettings.java", [
     ("new Intent(this, PcView.class)", "new Intent(this, cn.home.streamgateway.MainActivity.class)"),
+    # Add the host's 40 x 2 cadence before Moonlight checks for a duplicate native rate.
+    ("if (!PreferenceConfiguration.readPreferences(this.getActivity()).unlockFps) {",
+     """boolean unlockFps = PreferenceConfiguration.readPreferences(this.getActivity()).unlockFps;
+            ListPreference rates = (ListPreference) findPreference(PreferenceConfiguration.FPS_PREF_STRING);
+            if (unlockFps || Math.round(maxSupportedFps) >= 80) {
+                if (rates.findIndexOfValue("80") < 0) {
+                    int index = rates.findIndexOfValue("60") + 1;
+                    var labels = new java.util.ArrayList<>(Arrays.asList(rates.getEntries()));
+                    var values = new java.util.ArrayList<>(Arrays.asList(rates.getEntryValues()));
+                    labels.add(index, "80 " + getResources().getString(R.string.fps_suffix_fps));
+                    values.add(index, "80");
+                    rates.setEntries(labels.toArray(new CharSequence[0]));
+                    rates.setEntryValues(values.toArray(new CharSequence[0]));
+                }
+            } else if ("80".equals(rates.getValue())) {
+                // Unlock was disabled on a slower display. Restore a selectable rate and its bitrate.
+                setValue(PreferenceConfiguration.FPS_PREF_STRING, "60");
+                resetBitrateToDefault(PreferenceManager.getDefaultSharedPreferences(getActivity()), null, null);
+            }
+            if (!unlockFps) {"""),
 ])
 import patch_gamepad
 patch_gamepad.apply(java, modify)

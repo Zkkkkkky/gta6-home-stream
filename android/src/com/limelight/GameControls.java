@@ -5,6 +5,7 @@ import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Insets;
 import android.graphics.Paint;
+import android.graphics.Path;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
@@ -42,23 +43,37 @@ final class GameControls extends FrameLayout {
     private final int original;
     private final String dimensions;
     private final Handle handle;
+    private final TextView performance;
     private final FrameLayout shade;
     private final ScrollView sheet;
     private final LinearLayout body;
-    private final TextView[] sizes = new TextView[SIZES.length], modes = new TextView[3];
-    private TextView apply, hint;
+    private final TextView[] sizes = new TextView[SIZES.length], modes = new TextView[2];
+    private TextView apply, hint, batteryDetail;
+    private PadBattery battery;
     private int mode, selected;
-    private boolean confirming, multi;
+    private boolean confirming, multi, congested;
 
     GameControls(FrameLayout parent, Host host, boolean remote, boolean saver,
                  int mode, int original, int width, int height) {
         super(parent.getContext());
         this.host = host;
-        this.mode = mode;
+        this.mode = mode == 0 ? 0 : 1;
         this.original = original;
         this.remote = remote;
         this.saver = saver;
         dimensions = width + " × " + height;
+        performance = text("", 12, WHITE, true);
+        performance.setSingleLine(true);
+        performance.setGravity(Gravity.CENTER);
+        performance.setTextDirection(TEXT_DIRECTION_LTR);
+        performance.setPadding(dp(7), dp(3), dp(7), dp(3));
+        performance.setBackground(box(0xb0101a30, 7));
+        performance.setVisibility(GONE);
+        // Reserve three digits per value so changing numbers don't push the handle around.
+        performance.setMinWidth((int) Math.ceil(performance.getPaint().measureText("120 FPS  ·  100 ms")) + dp(14));
+        LayoutParams corner = new LayoutParams(-2, -2, Gravity.TOP | Gravity.RIGHT);
+        corner.topMargin = corner.rightMargin = dp(8);
+        addView(performance, corner);
         shade = new FrameLayout(getContext());
         shade.setVisibility(GONE);
         shade.setBackgroundColor(0x78020815);
@@ -86,6 +101,48 @@ final class GameControls extends FrameLayout {
     }
 
     private int dp(int value) { return Math.round(value * getResources().getDisplayMetrics().density); }
+
+    void setPerformance(String line) {
+        performance.setText(line);
+        performance.setVisibility(line == null ? GONE : VISIBLE);
+    }
+
+    void setCongested(boolean value) {
+        if (congested == value) return;
+        congested = value;
+        if (isOpen() && !confirming) updateHint();
+    }
+
+    // Null means no DualSense. A connected pad without a reading shows "?".
+    void setBattery(PadBattery value) {
+        battery = value;
+        // Reserve space for 100% so the handle stays put as the level changes.
+        int width = dp(value == null ? 46 : value.percent < 0 ? 74 : 110);
+        if (handle.getLayoutParams().width != width) {
+            handle.getLayoutParams().width = width;
+            handle.requestLayout();
+        }
+        handle.setContentDescription(value == null ? "打开串流控制面板"
+                : "打开串流控制面板，" + value.label());
+        handle.invalidate();
+        updateBatteryDetail();
+    }
+
+    private int batteryColor() {
+        if (battery.charging) return MINT;
+        if (battery.percent < 0) return TEXT;
+        if (battery.low()) return 0xffff8985;
+        return battery.percent <= 40 ? 0xffffcf70 : MINT;
+    }
+
+    private void updateBatteryDetail() {
+        if (batteryDetail == null) return;
+        batteryDetail.setVisibility(battery == null ? GONE : VISIBLE);
+        if (battery != null) {
+            batteryDetail.setText(battery.label());
+            batteryDetail.setTextColor(batteryColor());
+        }
+    }
 
     private GradientDrawable box(int color, int radius) {
         GradientDrawable d = new GradientDrawable();
@@ -140,6 +197,12 @@ final class GameControls extends FrameLayout {
         TextView t = text(title, 19, WHITE, true);
         t.setAccessibilityHeading(true);
         r.addView(t, new LinearLayout.LayoutParams(0, -2, 1));
+        batteryDetail = null;
+        if (!confirming) {
+            batteryDetail = text("", 13, MINT, true);
+            r.addView(batteryDetail);
+            updateBatteryDetail();
+        }
         TextView x = text("×", 25, TEXT, false);
         x.setGravity(Gravity.CENTER);
         x.setContentDescription("关闭控制面板");
@@ -152,9 +215,8 @@ final class GameControls extends FrameLayout {
         heading("串流控制");
         LinearLayout stats = row(3);
         stats.addView(text("性能面板", 14, WHITE, true), new LinearLayout.LayoutParams(dp(87), -2));
-        String[] names = {"隐藏", "简洁", remote ? "详细" : "显示"};
+        String[] names = {"隐藏", "显示"};
         for (int m = 0; m < names.length; m++) {
-            if (m == 1 && !remote) continue;
             final int value = m;
             modes[m] = key(stats, names[m], 38, v -> {
                 mode = value;
@@ -214,10 +276,15 @@ final class GameControls extends FrameLayout {
     }
 
     private void highlight() {
-        for (int i = 0; i < modes.length; i++) if (modes[i] != null) mark(modes[i], i == mode);
+        for (int i = 0; i < modes.length; i++) mark(modes[i], i == mode);
         for (int i = 0; i < sizes.length; i++) mark(sizes[i], selected == SIZES[i]);
         apply.setText(selected == original ? "继续游戏" : "应用分辨率");
+        updateHint();
+    }
+
+    private void updateHint() {
         hint.setText(selected != original ? "切换时会短暂重连，电脑上的游戏继续运行。"
+                : remote && congested ? "网络拥堵，可以尝试降低分辨率。"
                 : saver ? "异地省流已开启，最高 720p。" : "自动沿用首页画质设置。更改仅对本次游戏生效。");
     }
 
@@ -279,15 +346,37 @@ final class GameControls extends FrameLayout {
 
     @Override protected void onLayout(boolean changed, int l, int t, int r, int b) {
         super.onLayout(changed, l, t, r, b);
-        int available = getWidth() - getPaddingRight() - getPaddingLeft() - handle.getWidth();
-        handle.setTranslationX(Math.max(0, available) * handle.fx);
-        int vertical = getHeight() - getPaddingBottom() - getPaddingTop() - handle.getHeight();
-        handle.setTranslationY(Math.max(0, vertical) * handle.fy);
+        placeHandle();
+    }
+
+    private int handleRoomX() {
+        return Math.max(0, getWidth() - getPaddingRight() - getPaddingLeft() - handle.getWidth());
+    }
+
+    private int handleRoomY() {
+        return Math.max(0, getHeight() - getPaddingBottom() - getPaddingTop() - handle.getHeight());
+    }
+
+    private void placeHandle() {
+        float x = handleRoomX() * handle.fx;
+        float y = handleRoomY() * handle.fy;
+        if (performance.getVisibility() == VISIBLE) {
+            // Keep the user's preferred coordinates so hiding the stats restores them.
+            int left = performance.getLeft() - handle.getLeft() - handle.getWidth() - dp(3);
+            int below = performance.getBottom() - handle.getTop() + dp(3);
+            if (x > left && y < below) {
+                if (left >= 0 && (x - left <= below - y || below > handleRoomY())) x = left;
+                else y = Math.min(handleRoomY(), below);
+            }
+        }
+        handle.setTranslationX(x);
+        handle.setTranslationY(y);
     }
 
     /** Small sliders glyph on a larger hit area. Drag it clear of custom gamepads. */
     private final class Handle extends View {
         final Paint pen = new Paint(Paint.ANTI_ALIAS_FLAG);
+        final Path bolt = new Path();
         float fx = .79f, fy = .01f, downX, downY, startX, startY;
         final int slop;
         boolean dragging;
@@ -295,6 +384,13 @@ final class GameControls extends FrameLayout {
         Handle(Context context) {
             super(context);
             slop = ViewConfiguration.get(context).getScaledTouchSlop();
+            bolt.moveTo(53, 13.5f);
+            bolt.lineTo(45.5f, 23);
+            bolt.lineTo(50, 23);
+            bolt.lineTo(48, 30.5f);
+            bolt.lineTo(55.5f, 21);
+            bolt.lineTo(51, 21);
+            bolt.close();
             setContentDescription("打开串流控制面板");
             setOnClickListener(v -> {
                 if (multi || !isShown() || isOpen()) return;
@@ -307,9 +403,11 @@ final class GameControls extends FrameLayout {
         }
 
         @Override protected void onDraw(Canvas c) {
-            c.scale(getResources().getDisplayMetrics().density, getResources().getDisplayMetrics().density);
+            float density = getResources().getDisplayMetrics().density;
+            c.scale(density, density);
+            pen.setStyle(Paint.Style.FILL);
             pen.setColor(0xb0101a30);
-            c.drawRoundRect(5, 8, 41, 36, 14, 14, pen);
+            c.drawRoundRect(5, 8, getWidth() / density - 5, 36, 14, 14, pen);
             pen.setStrokeCap(Paint.Cap.ROUND);
             pen.setStrokeWidth(1.6f);
             pen.setColor(0xffc1fff3);
@@ -317,6 +415,42 @@ final class GameControls extends FrameLayout {
             c.drawLine(15, 25, 31, 25, pen);
             c.drawCircle(20, 19, 2.4f, pen);
             c.drawCircle(26, 25, 2.4f, pen);
+            if (battery != null) drawBattery(c);
+        }
+
+        private void drawBattery(Canvas c) {
+            pen.setColor(batteryColor());
+            pen.setStyle(Paint.Style.STROKE);
+            pen.setStrokeWidth(1.3f);
+            c.drawRoundRect(40, 16.5f, 60, 27.5f, 2, 2, pen);
+            pen.setStyle(Paint.Style.FILL);
+            c.drawRoundRect(61.5f, 20, 63.5f, 24, 1, 1, pen);
+            if (battery.percent > 0) {
+                float fill = Math.max(1.5f, 16f * battery.percent / 100f);
+                c.drawRoundRect(42, 18.5f, 42 + fill, 25.5f, 1, 1, pen);
+            }
+            if (battery.charging) {
+                pen.setColor(INK);
+                pen.setStrokeWidth(2f);
+                pen.setStrokeJoin(Paint.Join.ROUND);
+                pen.setStyle(Paint.Style.FILL_AND_STROKE);
+                c.drawPath(bolt, pen);
+                pen.setColor(WHITE);
+                pen.setStyle(Paint.Style.FILL);
+                c.drawPath(bolt, pen);
+            } else if (battery.percent < 0) {
+                pen.setTextSize(10f);
+                pen.setTextAlign(Paint.Align.CENTER);
+                pen.setTypeface(Typeface.DEFAULT_BOLD);
+                c.drawText("?", 50, 25.5f, pen);
+            }
+            if (battery.percent >= 0) {
+                pen.setColor(batteryColor());
+                pen.setTextSize(12f);
+                pen.setTextAlign(Paint.Align.CENTER);
+                pen.setTypeface(Typeface.DEFAULT_BOLD);
+                c.drawText(battery.percentage, 82, 22 - (pen.ascent() + pen.descent()) / 2, pen);
+            }
         }
 
         @SuppressLint("ClickableViewAccessibility")
@@ -331,14 +465,9 @@ final class GameControls extends FrameLayout {
                     float dx = e.getRawX() - downX, dy = e.getRawY() - downY;
                     if (multi || !dragging && Math.hypot(dx, dy) < slop) break;
                     dragging = true;
-                    int w = GameControls.this.getWidth() - GameControls.this.getPaddingLeft()
-                            - GameControls.this.getPaddingRight() - getWidth();
-                    int h = GameControls.this.getHeight() - GameControls.this.getPaddingTop()
-                            - GameControls.this.getPaddingBottom() - getHeight();
-                    fx = Math.min(1, Math.max(0, (startX + dx) / Math.max(w, 1)));
-                    fy = Math.min(1, Math.max(0, (startY + dy) / Math.max(h, 1)));
-                    setTranslationX(fx * w);
-                    setTranslationY(fy * h);
+                    fx = Math.min(1, Math.max(0, (startX + dx) / Math.max(handleRoomX(), 1)));
+                    fy = Math.min(1, Math.max(0, (startY + dy) / Math.max(handleRoomY(), 1)));
+                    placeHandle();
                     break;
                 case MotionEvent.ACTION_UP:
                     if (!dragging && !multi) performClick();

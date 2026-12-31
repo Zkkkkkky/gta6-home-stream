@@ -5,8 +5,11 @@ import android.content.Context;
 import android.content.pm.PackageManager;
 import android.os.Build;
 
+import com.limelight.PadBattery;
+
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.function.Consumer;
 
 /** Bound to one Game. Only a physical DualSense assigned a Moonlight slot can receive effects. */
 public final class StreamTriggers {
@@ -16,6 +19,8 @@ public final class StreamTriggers {
     private Context app;
     private boolean enabled, foreground, ended;
     private int id = -1, slot = -1;
+    private Consumer<PadBattery> batteryListener;
+    private PadBattery battery;
 
     public synchronized void configure(Context context) {
         app = context.getApplicationContext();
@@ -24,17 +29,38 @@ public final class StreamTriggers {
 
     public synchronized void bind(int number, int deviceId) {
         if (ended || deviceId < 0 || number < 0 || number >= 16) return;
-        if (id != deviceId || slot != number) detach();
+        boolean changed = id != deviceId || slot != number;
+        if (changed) detach();
         slot = number;
         id = deviceId;
+        if (changed) setBattery(PadBattery.UNKNOWN);
         update();
     }
 
     public synchronized void removed(int deviceId) {
         if (deviceId == id) {
             id = slot = -1;
+            setBattery(null);
             detach();
         }
+    }
+
+    // Battery data comes from InputDevice, independently of HID output permission.
+    public synchronized void onBattery(Consumer<PadBattery> listener) {
+        if (ended) return;
+        batteryListener = listener;
+        if (listener != null) listener.accept(battery);
+    }
+
+    public synchronized void reportBattery(int deviceId, int number, PadBattery reading) {
+        if (ended || id < 0 || id != deviceId || slot != number || reading == null) return;
+        if (battery != null && battery.percent == reading.percent && battery.charging == reading.charging) return;
+        setBattery(reading);
+    }
+
+    private void setBattery(PadBattery reading) {
+        battery = reading;
+        if (batteryListener != null) batteryListener.accept(reading);
     }
 
     public synchronized void visible(boolean active) {
@@ -44,6 +70,8 @@ public final class StreamTriggers {
 
     public synchronized void end() {
         ended = true;
+        batteryListener = null;
+        battery = null;
         detach();
     }
 

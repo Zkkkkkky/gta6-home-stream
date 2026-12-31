@@ -1,20 +1,15 @@
 package com.limelight;
 
-import android.graphics.drawable.GradientDrawable;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
-import android.view.Gravity;
-import android.view.View;
-import android.view.WindowInsets;
-import android.widget.FrameLayout;
-import android.widget.TextView;
 
 import com.limelight.nvstream.jni.MoonBridge;
 
-import java.util.Locale;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Consumer;
 
-/** One remote Game session. Only recordVideo() runs on the decoder thread. */
+/** Per-session rendering stats for both routes. Only remote sessions sample video loss and bitrate. */
 public final class RemoteStats {
     interface Listener {
         void sample(int rttMs, int jitterMs, int frameLossPermille, int videoKbps, int packetLossPermille);
@@ -24,9 +19,10 @@ public final class RemoteStats {
     private static native long packetStats();
 
     static final class Sample {
-        final int rtt, jitter, frameLoss, kbps, packetLoss;
+        final int fps, rtt, jitter, frameLoss, kbps, packetLoss;
 
-        Sample(long timing, int frameLoss, int kbps, int packetLoss) {
+        Sample(int fps, long timing, int frameLoss, int kbps, int packetLoss) {
+            this.fps = fps;
             // ENet's smoothed control-channel RTT and RTT variation, both in ms.
             rtt = Math.max(-1, (int) (timing >>> 32));
             jitter = Math.max(-1, (int) timing);
@@ -34,14 +30,25 @@ public final class RemoteStats {
             this.kbps = kbps;
             this.packetLoss = packetLoss;
         }
+
+        String line() {
+            return (fps < 0 ? "—" : Integer.toString(fps)) + " FPS  ·  "
+                    + (rtt < 0 ? "—" : Integer.toString(rtt)) + " ms";
+        }
     }
 
     static final class Window {
+        private final AtomicInteger rendered = new AtomicInteger();
         private long started, packets, bytes, expectedFrames, missingFrames;
         private int previousFrame;
         private boolean seenFrame;
 
+        void rendered() {
+            rendered.incrementAndGet();
+        }
+
         synchronized void start(long now, long baseline) {
+            rendered.set(0);
             started = now;
             packets = baseline;
             bytes = expectedFrames = missingFrames = 0;
@@ -69,6 +76,8 @@ public final class RemoteStats {
 
         synchronized Sample finish(long now, long timing, long current) {
             long elapsed = now - started;
+            int count = rendered.getAndSet(0);
+            int fps = elapsed <= 0 ? -1 : (int) ((count * 1000L + elapsed / 2) / elapsed);
             int kbps = elapsed <= 0 ? -1 : (int) Math.min(Integer.MAX_VALUE, (bytes * 8 + elapsed / 2) / elapsed);
             int packetLoss = -1;
             if (current != -1L && packets != -1L) {
@@ -78,7 +87,7 @@ public final class RemoteStats {
                 int missing = (int) current - (int) packets;
                 packetLoss = loss(missing, expected);
             }
-            Sample result = new Sample(timing, loss(missingFrames, expectedFrames), kbps, packetLoss);
+            Sample result = new Sample(fps, timing, loss(missingFrames, expectedFrames), kbps, packetLoss);
             bytes = expectedFrames = missingFrames = 0;
             // Keep the previous picture number across windows to catch boundary gaps.
             started = now;
@@ -91,65 +100,26 @@ public final class RemoteStats {
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Runnable tick = this::measure;
     private final Listener listener;
-    private final TextView badge, performance, notification;
-    private boolean detailed, displayStats;
-    private boolean running, hidden, packetsSupported = true;
-    private String stats = "", notice = "", report = "";
+    private final Consumer<String> display;
+    private boolean displayStats, running, packetsSupported = true;
+    private Sample last;
 
-    RemoteStats(FrameLayout parent, TextView performance, TextView notification,
-                boolean displayStats, Listener listener) {
+    RemoteStats(boolean displayStats, Listener listener, Consumer<String> display) {
         this.listener = listener;
         this.displayStats = displayStats;
-        this.performance = performance;
-        this.notification = notification;
-        detailed = performance.getVisibility() == View.VISIBLE;
-        badge = new TextView(parent.getContext());
-        badge.setTextSize(11);
-        badge.setTextColor(0xffebfffa);
-        badge.setGravity(Gravity.CENTER);
-        badge.setIncludeFontPadding(false);
-        badge.setPadding(dp(8), dp(3), dp(8), dp(3));
-        badge.setClickable(false);
-        badge.setFocusable(false);
-        badge.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        badge.setVisibility(View.GONE);
-        GradientDrawable background = new GradientDrawable();
-        background.setCornerRadius(dp(7));
-        background.setColor(0x99071520);
-        badge.setBackground(background);
-        FrameLayout.LayoutParams layout = new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
-                Gravity.TOP | Gravity.CENTER_HORIZONTAL);
-        layout.leftMargin = layout.rightMargin = dp(46);
-        layout.topMargin = dp(6);
-        // Keep the original performance view, notifications and controller above the badge.
-        parent.addView(badge, parent.indexOfChild(performance), layout);
-        notification.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> placeBadge());
+        this.display = display;
     }
 
-    private int dp(int value) {
-        return Math.round(value * badge.getResources().getDisplayMetrics().density);
-    }
-
-    private void placeBadge() {
-        if (detailed || badge.getVisibility() != View.VISIBLE) return;
-        WindowInsets insets = badge.getRootWindowInsets();
-        int top = insets == null ? 0 : insets.getInsets(WindowInsets.Type.displayCutout()
-                | WindowInsets.Type.systemBars()).top;
-        if (notification.getVisibility() == View.VISIBLE) top = Math.max(top, notification.getBottom());
-        FrameLayout.LayoutParams layout = (FrameLayout.LayoutParams) badge.getLayoutParams();
-        if (layout.topMargin != top + dp(6)) {
-            layout.topMargin = top + dp(6);
-            badge.setLayoutParams(layout);
-        }
+    public void recordRendered() {
+        window.rendered();
     }
 
     public void recordVideo(int frame, int length, boolean picture) {
-        window.video(frame, length, picture);
+        if (listener != null) window.video(frame, length, picture);
     }
 
     private long packets() {
-        if (!packetsSupported) return -1;
+        if (listener == null || !packetsSupported) return -1;
         try {
             return packetStats();
         } catch (UnsatisfiedLinkError olderCore) {
@@ -162,67 +132,32 @@ public final class RemoteStats {
         if (running) return;
         running = true;
         window.start(SystemClock.elapsedRealtime(), packets());
+        last = null;
+        if (displayStats) display.accept(currentLine());
         main.postDelayed(tick, 1000);
     }
 
     void stop() {
         running = false;
         main.removeCallbacks(tick);
-        stats = "";
-        render();
-    }
-
-    private static String percent(int permille) {
-        return permille < 0 ? "—" : String.format(Locale.ROOT, "%.1f%%", permille / 10.0);
+        display.accept(null);
     }
 
     private void measure() {
         if (!running) return;
         Sample s = window.finish(SystemClock.elapsedRealtime(), MoonBridge.getEstimatedRttInfo(), packets());
-        if (displayStats) {
-            String rate = s.kbps < 0 ? "—" : String.format(Locale.ROOT, "%.1f Mbps", s.kbps / 1000.0);
-            String timing = s.rtt < 0 ? "—" : s.rtt + (s.jitter < 0 ? "" : " ± " + s.jitter) + " ms";
-            // Moonlight's full performance view already shows RTT and frame loss.
-            stats = (detailed ? "" : "RTT " + timing + "  ·  丢帧 " + percent(s.frameLoss) + "  ·  ")
-                    + (packetsSupported ? "丢包 " + percent(s.packetLoss) + "  ·  " : "") + "视频 " + rate;
-            render();
-        }
-        listener.sample(s.rtt, s.jitter, s.frameLoss, s.kbps, s.packetLoss);
+        last = s;
+        if (displayStats) display.accept(s.line());
+        if (listener != null) listener.sample(s.rtt, s.jitter, s.frameLoss, s.kbps, s.packetLoss);
         if (running) main.postDelayed(tick, 1000);
     }
 
-    void setHidden(boolean hidden) {
-        this.hidden = hidden;
-        render();
+    private String currentLine() {
+        return last == null ? "— FPS  ·  — ms" : last.line();
     }
 
     void setMode(int mode) {
-        detailed = mode == 2;
         displayStats = mode != 0;
-        stats = report = "";
-        badge.setVisibility(View.GONE);
-        render();
-    }
-
-    void setNotice(String text) {
-        notice = text == null ? "" : text.trim().replace('\n', ' ');
-        render();
-    }
-
-    void setPerformanceReport(String text) {
-        report = text;
-        render();
-    }
-
-    private void render() {
-        String text = stats;
-        if (!notice.isEmpty()) text = text.isEmpty() ? notice : text + "\n" + notice;
-        if (detailed) {
-            performance.setText(report.isEmpty() ? text : text.isEmpty() ? report : report + "\n" + text);
-        } else {
-            badge.setText(text);
-            badge.setVisibility(hidden || text.isEmpty() ? View.GONE : View.VISIBLE);
-            placeBadge();
-        }
+        display.accept(running && displayStats ? currentLine() : null);
     }
 }

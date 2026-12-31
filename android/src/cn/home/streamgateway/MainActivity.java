@@ -527,7 +527,7 @@ public final class MainActivity extends Activity implements HomeStream.Listener 
         });
         add(controls, saver, 0);
         adaptive = remoteSwitch("弱网自动降码率", "remoteAdaptive");
-        stats = remoteSwitch("显示实时网络数据", "remoteStats");
+        stats = remoteSwitch("显示帧率和网络延迟", "remoteStats");
         add(controls, adaptive, 0);
         add(controls, stats, 0);
         remoteHelp = label("", 13, SOFT);
