@@ -1,5 +1,6 @@
 * text=auto
 *.zip binary
+*.pdf binary
 # Preserve the exact bytes covered by source/SHA256SUMS.txt across platforms.
 /source/*.md -text
 /source/*.txt -text
